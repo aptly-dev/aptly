@@ -42,6 +42,20 @@ type repoSourceItem struct {
 	packageRefs *SplitRefList
 }
 
+// publishConcurrencyStorage is implemented by published storages with their own publish concurrency setting
+type publishConcurrencyStorage interface {
+	PublishConcurrency() int
+}
+
+// publishConcurrency returns the number of parallel publish workers for the storage: its own setting if set,
+// else the global setting
+func publishConcurrency(storage aptly.PublishedStorage) int {
+	if s, ok := storage.(publishConcurrencyStorage); ok && s.PublishConcurrency() > 0 {
+		return s.PublishConcurrency()
+	}
+	return utils.Config.GetPublishConcurrency()
+}
+
 type asyncPublishedStorageRemover interface {
 	CommitAsyncRemoves() error
 	RollbackAsyncRemoves() error
@@ -972,7 +986,7 @@ func (p *PublishedRepo) Publish(packagePool aptly.PackagePool, publishedStorageP
 	}
 
 	parallelPackages := os.Getenv("APTLY_PARALLEL_PACKAGES") != "0"
-	packageWorkerCount := utils.Config.GetPublishConcurrency()
+	packageWorkerCount := publishConcurrency(publishedStorage)
 
 	var packageWorkerTokens chan struct{}
 	if parallelPackages {

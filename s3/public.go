@@ -54,6 +54,9 @@ type PublishedStorage struct {
 	pathCache        map[string]string
 	pathCacheMutex   sync.RWMutex
 
+	// Number of parallel publish workers for this endpoint, 0 = global publish_concurrency
+	publishConcurrency int
+
 	// True if the bucket encrypts objects by default.
 	encryptByDefault bool
 }
@@ -147,6 +150,16 @@ func NewPublishedStorage(
 		encryptionMethod, plusWorkaround, disableMultiDel, forceVirtualHostedStyle, &config, endpoint)
 
 	return result, err
+}
+
+// SetPublishConcurrency sets the number of parallel publish workers for this endpoint, 0 = global setting
+func (storage *PublishedStorage) SetPublishConcurrency(concurrency int) {
+	storage.publishConcurrency = concurrency
+}
+
+// PublishConcurrency returns the number of parallel publish workers for this endpoint, 0 = global setting
+func (storage *PublishedStorage) PublishConcurrency() int {
+	return storage.publishConcurrency
 }
 
 // String returns the storage as string
