@@ -59,6 +59,7 @@ func NewPackagePool(root utils.JFrogPoolStorage) (*PackagePool, error) {
 	}, nil
 }
 
+// ensureChecksums returns the stored checksums of an existing pool object, computing and storing them if missing.
 func (pool *PackagePool) ensureChecksums(poolPath string, checksumStorage aptly.ChecksumStorage) (*utils.ChecksumInfo, error) {
 	targetChecksums, err := checksumStorage.Get(poolPath)
 	if err != nil {
@@ -67,19 +68,6 @@ func (pool *PackagePool) ensureChecksums(poolPath string, checksumStorage aptly.
 
 	if targetChecksums != nil {
 		return targetChecksums, nil
-	}
-
-	results, err := pool.search(pool.qualifiedObjectKey(poolPath), false)
-	if err != nil {
-		return nil, fmt.Errorf("error searching jfrog package pool key %q: %w", poolPath, err)
-	}
-
-	if len(results) == 0 {
-		return nil, nil
-	}
-
-	if len(results) != 1 {
-		return nil, fmt.Errorf("expected exactly one search result for %q, got %d", poolPath, len(results))
 	}
 
 	reader, err := pool.openChecksumReader(poolPath)
@@ -126,11 +114,16 @@ func (pool *PackagePool) Import(srcPath, basename string, checksums *utils.Check
 		return "", err
 	}
 
-	targetChecksums, err := pool.ensureChecksums(poolPath, checksumStorage)
+	remoteResult, err := pool.findExactObject(poolPath)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("error searching jfrog package pool key %q: %w", poolPath, err)
 	}
-	if targetChecksums != nil {
+
+	if remoteResult != nil {
+		targetChecksums, ensureErr := pool.ensureChecksums(poolPath, checksumStorage)
+		if ensureErr != nil {
+			return "", ensureErr
+		}
 		*checksums = *targetChecksums
 		return poolPath, nil
 	}
@@ -182,20 +175,20 @@ func (pool *PackagePool) Verify(poolPath, basename string, checksums *utils.Chec
 		}
 	}
 
-	size, err := pool.Size(poolPath)
+	remoteResult, err := pool.findExactObject(poolPath)
 	if err != nil {
 		return "", false, fmt.Errorf("error checking size for jfrog package pool key %q: %w", poolPath, err)
 	}
-	if size != checksums.Size {
+	if remoteResult == nil {
+		return "", false, nil
+	}
+	if remoteResult.Size != checksums.Size {
 		return "", false, nil
 	}
 
 	targetChecksums, err := pool.ensureChecksums(poolPath, checksumStorage)
 	if err != nil {
 		return "", false, err
-	}
-	if targetChecksums == nil {
-		return "", false, nil
 	}
 
 	if checksums.MD5 != "" && targetChecksums.MD5 != checksums.MD5 ||
@@ -327,6 +320,23 @@ func (pool *PackagePool) buildPoolPath(filename string, checksums *utils.Checksu
 
 func (pool *PackagePool) qualifiedObjectKey(relPath string) string {
 	return path.Join(pool.repository, pool.prefix, relPath)
+}
+
+func (pool *PackagePool) findExactObject(relPath string) (*jfrogutils.ResultItem, error) {
+	results, err := pool.search(pool.qualifiedObjectKey(relPath), false)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(results) == 0 {
+		return nil, nil
+	}
+
+	if len(results) != 1 {
+		return nil, fmt.Errorf("expected exactly one search result for %q, got %d", relPath, len(results))
+	}
+
+	return &results[0], nil
 }
 
 func (pool *PackagePool) search(pattern string, recursive bool) ([]jfrogutils.ResultItem, error) {
