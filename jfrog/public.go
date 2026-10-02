@@ -248,8 +248,15 @@ func (storage *PublishedStorage) SymLink(src string, dst string) error {
 	props.AddProperty("SymLink", src)
 	params.SetTargetProps(props)
 
-	_, _, err := storage.manager.Copy(params)
-	return err
+	copied, failed, err := storage.manager.Copy(params)
+	if err != nil {
+		return err
+	}
+	if copied != 1 || failed != 0 {
+		return fmt.Errorf("error copying %q to %q: expected copied=1 and failed=0, got copied=%d failed=%d", oldTarget, newTarget, copied, failed)
+	}
+
+	return nil
 }
 
 func (storage *PublishedStorage) HardLink(src string, dst string) error {

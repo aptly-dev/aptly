@@ -58,6 +58,9 @@ type fakeJFrogManager struct {
 
 	copyParams []services.MoveCopyParams
 	copyErr    error
+	copyCount  int
+	copyFailed int
+	copySet    bool
 
 	itemProps    *jfrogutils.ItemProperties
 	itemPropsErr error
@@ -160,7 +163,11 @@ func (m *fakeJFrogManager) Move(params ...services.MoveCopyParams) (int, int, er
 
 func (m *fakeJFrogManager) Copy(params ...services.MoveCopyParams) (int, int, error) {
 	m.copyParams = append(m.copyParams, params...)
-	return len(params), 0, m.copyErr
+	copied := len(params)
+	if m.copySet {
+		copied = m.copyCount
+	}
+	return copied, m.copyFailed, m.copyErr
 }
 
 func (m *fakeJFrogManager) GetItemProps(_ string) (*jfrogutils.ItemProperties, error) {
@@ -449,6 +456,25 @@ func (s *PublishedStorageSuite) TestSymLinkPlusWorkaroundAndError(c *C) {
 	c.Assert(err, ErrorMatches, "copy failed")
 	c.Assert(s.manager.copyParams[0].Pattern, Equals, path.Join("repo", "prefix", "src%2Bname"))
 	c.Assert(s.manager.copyParams[0].Target, Equals, path.Join("repo", "prefix", "dst%2Bname"))
+}
+
+func (s *PublishedStorageSuite) TestSymLinkRejectsUnexpectedCopyCounts(c *C) {
+	for _, test := range []struct {
+		name   string
+		copied int
+		failed int
+	}{
+		{name: "partial copy", copied: 0, failed: 0},
+		{name: "failed copy", copied: 0, failed: 1},
+	} {
+		c.Log(test.name)
+		s.manager.copySet = true
+		s.manager.copyCount = test.copied
+		s.manager.copyFailed = test.failed
+
+		err := s.storage.SymLink("src", "dst")
+		c.Assert(err, ErrorMatches, `.*repo/prefix/src.*repo/prefix/dst.*`)
+	}
 }
 
 func (s *PublishedStorageSuite) TestFileExists(c *C) {
