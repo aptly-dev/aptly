@@ -269,6 +269,7 @@ type JFrogPublishRoot struct {
 	AccessToken    string `json:"accessToken"                yaml:"access_token"`
 	Prefix         string `json:"prefix"                     yaml:"prefix"`
 	PlusWorkaround bool   `json:"plusWorkaround"             yaml:"plus_workaround"`
+	ServerSideCopy bool   `json:"serverSideCopy"             yaml:"server_side_copy"`
 	Debug          bool   `json:"debug"                      yaml:"debug"`
 }
 

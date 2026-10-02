@@ -23,6 +23,7 @@ type PackagePool struct {
 	writeManager artifactory.ArtifactoryServicesManager
 	repository   string
 	prefix       string
+	url          string
 	openFn       func(relPath string) (aptly.ReadSeekerCloser, error)
 }
 
@@ -76,6 +77,7 @@ func NewPackagePool(root utils.JFrogPoolStorage, downloadRetries, uploadRetries 
 		writeManager: writeManager,
 		repository:   root.Repository,
 		prefix:       root.Prefix,
+		url:          normalizeArtifactoryURL(root.URL),
 	}, nil
 }
 

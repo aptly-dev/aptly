@@ -22,7 +22,9 @@ type PublishedStorage struct {
 	manager        artifactory.ArtifactoryServicesManager
 	repository     string
 	prefix         string
+	url            string
 	plusWorkaround bool
+	serverSideCopy bool
 }
 
 // Check interface
@@ -30,6 +32,10 @@ var (
 	_                     aptly.PublishedStorage = (*PublishedStorage)(nil)
 	newArtifactoryManager                        = artifactory.New
 )
+
+func normalizeArtifactoryURL(rawURL string) string {
+	return strings.TrimRight(strings.TrimSpace(rawURL), "/")
+}
 
 func createJFrogConfig(url, user, password, apiKey, accessToken string, retries int) (config.Config, error) {
 	artDetails := auth.NewArtifactoryDetails()
@@ -89,6 +95,7 @@ func NewPublishedStorageRaw(
 		manager:        manager,
 		repository:     repository,
 		prefix:         prefix,
+		url:            normalizeArtifactoryURL(url),
 		plusWorkaround: plusWorkaround,
 	}, nil
 }
@@ -104,6 +111,7 @@ func NewPublishedStorage(
 		return nil, err
 	}
 
+	storage.serverSideCopy = root.ServerSideCopy
 	return storage, nil
 }
 
@@ -153,6 +161,30 @@ func (storage *PublishedStorage) RemoveDirs(path string, progress aptly.Progress
 }
 
 func (storage *PublishedStorage) LinkFromPool(publishedPrefix, publishedRelPath, fileName string, sourcePool aptly.PackagePool, sourcePath string, sourceMD5 aptly_utils.ChecksumInfo, force bool) error {
+	if pool, ok := sourcePool.(*PackagePool); ok && storage.serverSideCopy && storage.url == pool.url {
+		sourceKey := pool.qualifiedObjectKey(sourcePath)
+		targetKey := pathutil.Join(storage.repository, storage.prefix, publishedPrefix, publishedRelPath, fileName)
+		if storage.plusWorkaround {
+			sourceKey = strings.Replace(sourceKey, "+", "%2B", -1)
+			targetKey = strings.Replace(targetKey, "+", "%2B", -1)
+		}
+
+		params := services.NewMoveCopyParams()
+		params.Pattern = sourceKey
+		params.Target = targetKey
+		params.Flat = true
+
+		copied, failed, err := storage.manager.Copy(params)
+		if err != nil {
+			return fmt.Errorf("error copying %q to %q: %w", sourceKey, targetKey, err)
+		}
+		if copied != 1 || failed != 0 {
+			return fmt.Errorf("error copying %q to %q: expected copied=1 and failed=0, got copied=%d failed=%d", sourceKey, targetKey, copied, failed)
+		}
+
+		return nil
+	}
+
 	sourceFilename := sourcePath
 	cleanup := func() {}
 

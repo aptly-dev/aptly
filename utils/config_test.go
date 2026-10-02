@@ -48,6 +48,8 @@ func (s *ConfigSuite) TestLoadConfigJFrogPoolStorage(c *C) {
 
 	err := LoadConfig(configname, &s.config)
 	c.Assert(err, IsNil)
+	c.Check(s.config.JFrogPublishRoots["copy-enabled"].ServerSideCopy, Equals, true)
+	c.Check(s.config.JFrogPublishRoots["copy-default"].ServerSideCopy, Equals, false)
 
 	roundTrip := filepath.Join(c.MkDir(), "roundtrip-jfrog.json")
 	err = SaveConfig(roundTrip, &s.config)
@@ -65,6 +67,7 @@ func (s *ConfigSuite) TestLoadConfigJFrogPoolStorage(c *C) {
 	c.Assert(strings.Contains(out, `"apiKey": "test-api-key"`), Equals, true)
 	c.Assert(strings.Contains(out, `"accessToken": "test-token"`), Equals, true)
 	c.Assert(strings.Contains(out, `"prefix": "aptly-pool"`), Equals, true)
+	c.Assert(strings.Contains(out, `"serverSideCopy": true`), Equals, true)
 }
 
 func (s *ConfigSuite) TestSaveConfig(c *C) {
@@ -174,6 +177,7 @@ func (s *ConfigSuite) TestSaveConfig(c *C) {
       "accessToken": "",
       "prefix": "",
       "plusWorkaround": false,
+      "serverSideCopy": false,
       "debug": false
     }
   },
@@ -273,6 +277,8 @@ func (s *ConfigSuite) TestLoadYAMLConfigJFrogPoolStorage(c *C) {
 
 	err := LoadConfig(configname, &s.config)
 	c.Assert(err, IsNil)
+	c.Check(s.config.JFrogPublishRoots["copy-enabled"].ServerSideCopy, Equals, true)
+	c.Check(s.config.JFrogPublishRoots["copy-default"].ServerSideCopy, Equals, false)
 
 	roundTrip := filepath.Join(c.MkDir(), "roundtrip-jfrog.yaml")
 	err = SaveConfigYAML(roundTrip, &s.config)
@@ -290,6 +296,7 @@ func (s *ConfigSuite) TestLoadYAMLConfigJFrogPoolStorage(c *C) {
 	c.Assert(strings.Contains(out, "api_key: test-api-key\n"), Equals, true)
 	c.Assert(strings.Contains(out, "access_token: test-token\n"), Equals, true)
 	c.Assert(strings.Contains(out, "prefix: aptly-pool\n"), Equals, true)
+	c.Assert(strings.Contains(out, "server_side_copy: true\n"), Equals, true)
 }
 
 func (s *ConfigSuite) TestLoadYAMLErrorConfig(c *C) {
@@ -417,6 +424,17 @@ func (s *ConfigSuite) TestLoadEmptyConfig(c *C) {
 const configFile = `{"rootDir": "/opt/aptly/", "downloadConcurrency": 33, "databaseOpenAttempts": 33, "publishConcurrency": 3, "downloadRetries": 2, "uploadRetries": 5}`
 const configFileJFrogJSON = `{
   "rootDir": "/opt/aptly/",
+  "JFrogPublishEndpoints": {
+    "copy-enabled": {
+      "repository": "published",
+      "url": "https://artifactory.example/artifactory",
+      "serverSideCopy": true
+    },
+    "copy-default": {
+      "repository": "published-default",
+      "url": "https://artifactory.example/artifactory"
+    }
+  },
   "packagePoolStorage": {
     "type": "jfrog",
     "repository": "team-debian-aptly-backend",
@@ -610,6 +628,14 @@ func (s *ConfigSuite) TestPackagePoolStorageMarshalNil(c *C) {
 }
 
 const configFileYAMLJFrog = `root_dir: /opt/aptly/
+jfrog_publish_endpoints:
+  copy-enabled:
+    repository: published
+    url: https://artifactory.example/artifactory
+    server_side_copy: true
+  copy-default:
+    repository: published-default
+    url: https://artifactory.example/artifactory
 packagepool_storage:
   type: jfrog
   repository: team-debian-aptly-backend

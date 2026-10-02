@@ -388,6 +388,101 @@ func (s *PublishedStorageSuite) TestLinkFromPoolCopiesFromRemotePool(c *C) {
 	c.Assert(os.IsNotExist(statErr), Equals, true)
 }
 
+func (s *PublishedStorageSuite) TestLinkFromMatchingJFrogPoolUsesServerSideCopy(c *C) {
+	s.storage.url = normalizeArtifactoryURL(" https://artifactory.example/artifactory/ ")
+	s.storage.serverSideCopy = true
+	s.storage.plusWorkaround = true
+	pool := &PackagePool{
+		readManager:  &fakeJFrogManager{},
+		writeManager: &fakeJFrogManager{},
+		repository:   "pool-repo",
+		prefix:       "pool-prefix",
+		url:          normalizeArtifactoryURL("https://artifactory.example/artifactory"),
+		openFn: func(string) (aptly.ReadSeekerCloser, error) {
+			return nil, errors.New("copy path must not open the pool")
+		},
+	}
+
+	err := s.storage.LinkFromPool("pool", "main/a+b", "pkg+test.deb", pool, "aa/bb/package+source.deb", aptly_utils.ChecksumInfo{}, false)
+	c.Assert(err, IsNil)
+	c.Assert(s.manager.copyParams, HasLen, 1)
+	c.Assert(s.manager.copyParams[0].Pattern, Equals, path.Join("pool-repo", "pool-prefix", "aa/bb/package%2Bsource.deb"))
+	c.Assert(s.manager.copyParams[0].Target, Equals, path.Join("repo", "prefix", "pool", "main/a%2Bb", "pkg%2Btest.deb"))
+	c.Assert(s.manager.copyParams[0].Flat, Equals, true)
+	c.Assert(s.manager.uploadParams, HasLen, 0)
+}
+
+func (s *PublishedStorageSuite) TestLinkFromDifferentJFrogServerFallsBackToUpload(c *C) {
+	s.storage.url = normalizeArtifactoryURL("https://publish.example/artifactory")
+	s.storage.serverSideCopy = true
+	pool := &PackagePool{
+		readManager:  &fakeJFrogManager{},
+		writeManager: &fakeJFrogManager{},
+		repository:   "pool-repo",
+		prefix:       "pool-prefix",
+		url:          normalizeArtifactoryURL("https://pool.example/artifactory"),
+	}
+
+	err := s.storage.LinkFromPool("pool", "main", "pkg.deb", pool, "aa/bb/package.deb", aptly_utils.ChecksumInfo{}, false)
+	c.Assert(err, IsNil)
+	c.Assert(s.manager.copyParams, HasLen, 0)
+	c.Assert(s.manager.uploadParams, HasLen, 1)
+}
+
+func (s *PublishedStorageSuite) TestLinkFromJFrogPoolWithCopyDisabledFallsBackToUpload(c *C) {
+	s.storage.url = normalizeArtifactoryURL("https://artifactory.example/artifactory")
+	pool := &PackagePool{
+		readManager:  &fakeJFrogManager{},
+		writeManager: &fakeJFrogManager{},
+		repository:   "pool-repo",
+		prefix:       "pool-prefix",
+		url:          normalizeArtifactoryURL("https://artifactory.example/artifactory"),
+	}
+
+	err := s.storage.LinkFromPool("pool", "main", "pkg.deb", pool, "aa/bb/package.deb", aptly_utils.ChecksumInfo{}, false)
+	c.Assert(err, IsNil)
+	c.Assert(s.manager.copyParams, HasLen, 0)
+	c.Assert(s.manager.uploadParams, HasLen, 1)
+}
+
+func (s *PublishedStorageSuite) TestLinkFromMatchingJFrogPoolPropagatesCopyFailure(c *C) {
+	s.storage.url = normalizeArtifactoryURL("https://artifactory.example/artifactory")
+	s.storage.serverSideCopy = true
+	s.manager.copySet = true
+	s.manager.copyCount = 0
+	s.manager.copyFailed = 1
+	pool := &PackagePool{
+		readManager:  &fakeJFrogManager{},
+		writeManager: &fakeJFrogManager{},
+		repository:   "pool-repo",
+		prefix:       "pool-prefix",
+		url:          normalizeArtifactoryURL("https://artifactory.example/artifactory"),
+	}
+
+	err := s.storage.LinkFromPool("pool", "main", "pkg.deb", pool, "aa/bb/package.deb", aptly_utils.ChecksumInfo{}, false)
+	c.Assert(err, ErrorMatches, `.*pool-repo.*/aa/bb/package.deb.*repo.*/pool/main/pkg.deb.*`)
+	c.Assert(s.manager.uploadParams, HasLen, 0)
+}
+
+func (s *PublishedStorageSuite) TestLinkFromMatchingJFrogPoolPropagatesCopyError(c *C) {
+	s.storage.url = normalizeArtifactoryURL("https://artifactory.example/artifactory")
+	s.storage.serverSideCopy = true
+	s.manager.copyErr = errors.New("copy failed")
+	pool := &PackagePool{
+		readManager:  &fakeJFrogManager{},
+		writeManager: &fakeJFrogManager{},
+		repository:   "pool-repo",
+		prefix:       "pool-prefix",
+		url:          normalizeArtifactoryURL("https://artifactory.example/artifactory"),
+	}
+
+	err := s.storage.LinkFromPool("pool", "main", "pkg.deb", pool, "aa/bb/package.deb", aptly_utils.ChecksumInfo{}, false)
+	c.Assert(err, NotNil)
+	c.Assert(strings.Contains(err.Error(), path.Join("pool-repo", "pool-prefix", "aa/bb/package.deb")), Equals, true)
+	c.Assert(strings.Contains(err.Error(), path.Join("repo", "prefix", "pool", "main", "pkg.deb")), Equals, true)
+	c.Assert(s.manager.uploadParams, HasLen, 0)
+}
+
 func (s *PublishedStorageSuite) TestFilelist(c *C) {
 	s.manager.searchReader = createReader(c, []jfrogutils.ResultItem{
 		{Path: "repo/prefix/pool/main/a", Name: "a.deb", Actual_Md5: "m1"},
