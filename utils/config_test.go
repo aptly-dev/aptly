@@ -24,6 +24,7 @@ func (s *ConfigSuite) TestLoadConfig(c *C) {
 
 	// start with empty config
 	s.config = ConfigStructure{}
+	var defaults ConfigStructure
 
 	err := LoadConfig(configname, &s.config)
 	c.Assert(err, IsNil)
@@ -31,6 +32,9 @@ func (s *ConfigSuite) TestLoadConfig(c *C) {
 	c.Check(s.config.DownloadConcurrency, Equals, 33)
 	c.Check(s.config.DatabaseOpenAttempts, Equals, 33)
 	c.Check(s.config.PublishConcurrency, Equals, 3)
+	c.Check(s.config.DownloadRetries, Equals, 2)
+	c.Check(s.config.UploadRetries, Equals, 5)
+	c.Check(defaults.UploadRetries, Equals, 0)
 }
 
 func (s *ConfigSuite) TestLoadConfigJFrogPoolStorage(c *C) {
@@ -71,6 +75,8 @@ func (s *ConfigSuite) TestSaveConfig(c *C) {
 
 	s.config.RootDir = "/tmp/aptly"
 	s.config.DownloadConcurrency = 5
+	s.config.DownloadRetries = 2
+	s.config.UploadRetries = 5
 	s.config.DatabaseOpenAttempts = 5
 	s.config.GpgProvider = "gpg"
 
@@ -140,7 +146,8 @@ func (s *ConfigSuite) TestSaveConfig(c *C) {
   "downloader": "",
   "downloadConcurrency": 5,
   "downloadSpeedLimit": 0,
-  "downloadRetries": 0,
+  "downloadRetries": 2,
+  "uploadRetries": 5,
   "downloadSourcePackages": false,
   "jfrogRemoteAuthHosts": null,
   "gpgProvider": "gpg",
@@ -251,6 +258,8 @@ func (s *ConfigSuite) TestLoadYAMLConfig(c *C) {
   c.Check(s.config.DatabaseOpenAttempts, Equals, 10)
   c.Check(s.config.PublishConcurrency, Equals, 2)
   c.Check(s.config.S3PublishRoots["test"].PublishConcurrency, Equals, 8)
+  c.Check(s.config.DownloadRetries, Equals, 2)
+  c.Check(s.config.UploadRetries, Equals, 5)
 }
 
 func (s *ConfigSuite) TestLoadYAMLConfigJFrogPoolStorage(c *C) {
@@ -372,6 +381,7 @@ func (s *ConfigSuite) TestSaveYAML2Config(c *C) {
 		"download_concurrency: 0\n"+
 		"download_limit: 0\n"+
 		"download_retries: 0\n"+
+		"upload_retries: 0\n"+
 		"download_sourcepackages: false\n"+
 		"jfrog_remote_auth_hosts: []\n"+
 		"gpg_provider: \"\"\n"+
@@ -404,7 +414,7 @@ func (s *ConfigSuite) TestLoadEmptyConfig(c *C) {
 	c.Assert(err.Error(), Equals, "invalid yaml (EOF) or json (EOF)")
 }
 
-const configFile = `{"rootDir": "/opt/aptly/", "downloadConcurrency": 33, "databaseOpenAttempts": 33, "publishConcurrency": 3}`
+const configFile = `{"rootDir": "/opt/aptly/", "downloadConcurrency": 33, "databaseOpenAttempts": 33, "publishConcurrency": 3, "downloadRetries": 2, "uploadRetries": 5}`
 const configFileJFrogJSON = `{
   "rootDir": "/opt/aptly/",
   "packagePoolStorage": {
@@ -447,7 +457,8 @@ database_backend:
 downloader: grab
 download_concurrency: 40
 download_limit: 100
-download_retries: 10
+download_retries: 2
+upload_retries: 5
 download_sourcepackages: true
 jfrog_remote_auth_hosts: []
 gpg_provider: gpg

@@ -537,28 +537,28 @@ func (s *PublishedStorageSuite) TestCreatePublishedStorageConfig(c *C) {
 	}))
 	defer server.Close()
 
-	withUserPassword, err := createPublishedStorageConfig(server.URL, "user", "password", "", "")
+	withUserPassword, err := createJFrogConfig(server.URL, "user", "password", "", "", 0)
 	c.Assert(err, IsNil)
 
 	withUserPasswordDetails := withUserPassword.GetServiceDetails()
 	c.Assert(withUserPasswordDetails, NotNil)
 	c.Assert(withUserPasswordDetails.GetUser(), Equals, "user")
 
-	withAPIKey, err := createPublishedStorageConfig(server.URL, "", "", "api-123", "")
+	withAPIKey, err := createJFrogConfig(server.URL, "", "", "api-123", "", 0)
 	c.Assert(err, IsNil)
 
 	withAPIKeyDetails := withAPIKey.GetServiceDetails()
 	c.Assert(withAPIKeyDetails, NotNil)
 	c.Assert(withAPIKeyDetails.GetApiKey(), Equals, "api-123")
 
-	withAccessToken, err := createPublishedStorageConfig(server.URL, "", "", "", "token")
+	withAccessToken, err := createJFrogConfig(server.URL, "", "", "", "token", 0)
 	c.Assert(err, IsNil)
 
 	withAccessTokenDetails := withAccessToken.GetServiceDetails()
 	c.Assert(withAccessTokenDetails, NotNil)
 	c.Assert(withAccessTokenDetails.GetAccessToken(), Equals, "token")
 
-	withUserPasswordFromEnv, err := createPublishedStorageConfig(server.URL, "", "password", "", "")
+	withUserPasswordFromEnv, err := createJFrogConfig(server.URL, "", "password", "", "", 0)
 	c.Assert(err, IsNil)
 
 	withUserPasswordFromEnvDetails := withUserPasswordFromEnv.GetServiceDetails()
@@ -567,8 +567,18 @@ func (s *PublishedStorageSuite) TestCreatePublishedStorageConfig(c *C) {
 }
 
 func (s *PublishedStorageSuite) TestCreatePublishedStorageConfigRequiresCredentials(c *C) {
-	_, err := createPublishedStorageConfig("https://example.jfrog.local/artifactory", "", "", "", "")
+	_, err := createJFrogConfig("https://example.jfrog.local/artifactory", "", "", "", "", 0)
 	c.Assert(err, ErrorMatches, "jfrog credentials are required: .*")
+}
+
+func (s *PublishedStorageSuite) TestCreateJFrogConfigUsesExplicitRetries(c *C) {
+	serviceConfig, err := createJFrogConfig("https://example.jfrog.io/artifactory", "user", "password", "", "", 0)
+	c.Assert(err, IsNil)
+	c.Check(serviceConfig.GetHttpRetries(), Equals, 0)
+
+	serviceConfig, err = createJFrogConfig("https://example.jfrog.io/artifactory", "user", "password", "", "", 4)
+	c.Assert(err, IsNil)
+	c.Check(serviceConfig.GetHttpRetries(), Equals, 4)
 }
 
 func (s *PublishedStorageSuite) TestNewPublishedStorageRaw(c *C) {
@@ -577,16 +587,16 @@ func (s *PublishedStorageSuite) TestNewPublishedStorageRaw(c *C) {
 	}))
 	defer server.Close()
 
-	withUserPassword, err := NewPublishedStorageRaw("repo", server.URL, "user", "password", "", "", "prefix", true, false)
+	withUserPassword, err := NewPublishedStorageRaw("repo", server.URL, "user", "password", "", "", "prefix", true, false, 0)
 	c.Assert(err, IsNil)
 	c.Assert(withUserPassword, NotNil)
 	c.Assert(withUserPassword.String(), Equals, "jfrog:repo:prefix")
 
-	withAPIKey, err := NewPublishedStorageRaw("repo", server.URL, "", "", "api-key", "", "prefix", false, false)
+	withAPIKey, err := NewPublishedStorageRaw("repo", server.URL, "", "", "api-key", "", "prefix", false, false, 0)
 	c.Assert(err, IsNil)
 	c.Assert(withAPIKey, NotNil)
 
-	withToken, err := NewPublishedStorageRaw("repo", server.URL, "", "", "", "token", "prefix", false, false)
+	withToken, err := NewPublishedStorageRaw("repo", server.URL, "", "", "", "token", "prefix", false, false, 0)
 	c.Assert(err, IsNil)
 	c.Assert(withToken, NotNil)
 }
@@ -594,7 +604,7 @@ func (s *PublishedStorageSuite) TestNewPublishedStorageRaw(c *C) {
 func (s *PublishedStorageSuite) TestNewPublishedStorageRawManagerError(c *C) {
 	// An SSH URL causes artifactory.New() to fail (no SSH key configured),
 	// exercising the error return on lines 59-61.
-	_, err := NewPublishedStorageRaw("repo", "ssh://example.local/artifactory", "", "", "", "token", "", false, false)
+	_, err := NewPublishedStorageRaw("repo", "ssh://example.local/artifactory", "", "", "", "token", "", false, false, 0)
 	c.Assert(err, ErrorMatches, "error creating jfrog manager: .*")
 }
 
@@ -610,7 +620,7 @@ func (s *PublishedStorageSuite) TestNewPublishedStorage(c *C) {
 		AccessToken:    "token",
 		Prefix:         "pref",
 		PlusWorkaround: true,
-	})
+	}, 0)
 	c.Assert(err, IsNil)
 	c.Assert(storage, NotNil)
 	c.Assert(storage.String(), Equals, "jfrog:repo:pref")

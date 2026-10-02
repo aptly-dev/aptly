@@ -54,6 +54,7 @@ type ConfigStructure struct { // nolint: maligned
 	DownloadConcurrency    int      `json:"downloadConcurrency"           yaml:"download_concurrency"`
 	DownloadLimit          int64    `json:"downloadSpeedLimit"            yaml:"download_limit"`
 	DownloadRetries        int      `json:"downloadRetries"               yaml:"download_retries"`
+	UploadRetries          int      `json:"uploadRetries"                 yaml:"upload_retries"`
 	DownloadSourcePackages bool     `json:"downloadSourcePackages"        yaml:"download_sourcepackages"`
 	JFrogRemoteAuthHosts   []string `json:"jfrogRemoteAuthHosts"        yaml:"jfrog_remote_auth_hosts"`
 

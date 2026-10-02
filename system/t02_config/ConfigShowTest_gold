@@ -33,6 +33,7 @@
     "downloadConcurrency": 4,
     "downloadSpeedLimit": 0,
     "downloadRetries": 5,
+    "uploadRetries": 0,
     "downloadSourcePackages": false,
     "jfrogRemoteAuthHosts": null,
     "gpgProvider": "gpg",

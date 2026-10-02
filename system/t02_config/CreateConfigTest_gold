@@ -139,6 +139,9 @@ download_limit: 0
 # Number of retries for download attempts
 download_retries: 0
 
+# Number of retries for upload attempts
+upload_retries: 0
+
 # Download source packages per default
 download_sourcepackages: false
 

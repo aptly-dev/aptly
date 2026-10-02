@@ -27,10 +27,11 @@ type PublishedStorage struct {
 
 // Check interface
 var (
-	_ aptly.PublishedStorage = (*PublishedStorage)(nil)
+	_                     aptly.PublishedStorage = (*PublishedStorage)(nil)
+	newArtifactoryManager                        = artifactory.New
 )
 
-func createPublishedStorageConfig(url, user, password, apiKey, accessToken string) (config.Config, error) {
+func createJFrogConfig(url, user, password, apiKey, accessToken string, retries int) (config.Config, error) {
 	artDetails := auth.NewArtifactoryDetails()
 	artDetails.SetUrl(url)
 
@@ -64,21 +65,22 @@ func createPublishedStorageConfig(url, user, password, apiKey, accessToken strin
 	return config.NewConfigBuilder().
 		SetServiceDetails(artDetails).
 		SetDryRun(false).
+		SetHttpRetries(retries).
 		Build()
 }
 
 // NewPublishedStorageRaw creates jfrog PublishedStorage from raw connection specs
 func NewPublishedStorageRaw(
 	repository, url, user, password, apiKey, accessToken, prefix string,
-	plusWorkaround, debug bool,
+	plusWorkaround, debug bool, uploadRetries int,
 ) (*PublishedStorage, error) {
 
-	serviceConfig, err := createPublishedStorageConfig(url, user, password, apiKey, accessToken)
+	serviceConfig, err := createJFrogConfig(url, user, password, apiKey, accessToken, uploadRetries)
 	if err != nil {
 		return nil, errors.Wrap(err, "error building jfrog client config")
 	}
 
-	manager, err := artifactory.New(serviceConfig)
+	manager, err := newArtifactoryManager(serviceConfig)
 	if err != nil {
 		return nil, errors.Wrap(err, "error creating jfrog manager")
 	}
@@ -93,11 +95,16 @@ func NewPublishedStorageRaw(
 
 // NewPublishedStorage creates published storage from aptly configuration struct
 func NewPublishedStorage(
-	account string, root aptly_utils.JFrogPublishRoot,
+	account string, root aptly_utils.JFrogPublishRoot, uploadRetries int,
 ) (*PublishedStorage, error) {
-	return NewPublishedStorageRaw(
+	storage, err := NewPublishedStorageRaw(
 		root.Repository, root.URL, root.User, root.Password, root.APIKey, root.AccessToken,
-		root.Prefix, root.PlusWorkaround, root.Debug)
+		root.Prefix, root.PlusWorkaround, root.Debug, uploadRetries)
+	if err != nil {
+		return nil, err
+	}
+
+	return storage, nil
 }
 
 func (storage *PublishedStorage) String() string {
