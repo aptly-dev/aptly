@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
+	pathutil "path"
 	"strings"
 
 	"github.com/aptly-dev/aptly/aptly"
@@ -35,16 +35,16 @@ func createPublishedStorageConfig(url, user, password, apiKey, accessToken strin
 	artDetails.SetUrl(url)
 
 	if user == "" {
-		user = os.Getenv("JFROG_USERNAME");
+		user = os.Getenv("JFROG_USERNAME")
 	}
 	if password == "" {
-		password = os.Getenv("JFROG_PASSWORD");
+		password = os.Getenv("JFROG_PASSWORD")
 	}
 	if apiKey == "" {
-		apiKey = os.Getenv("JFROG_APIKEY");
+		apiKey = os.Getenv("JFROG_APIKEY")
 	}
 	if accessToken == "" {
-		accessToken = os.Getenv("JFROG_ACCESSTOKEN");
+		accessToken = os.Getenv("JFROG_ACCESSTOKEN")
 	}
 
 	hasUserPassword := user != "" && password != ""
@@ -109,7 +109,7 @@ func (storage *PublishedStorage) MkDir(path string) error {
 }
 
 func (storage *PublishedStorage) PutFile(path string, sourceFilename string) error {
-    targetPath := filepath.Join(storage.repository, storage.prefix, path)
+	targetPath := pathutil.Join(storage.repository, storage.prefix, path)
 	if storage.plusWorkaround {
 		targetPath = strings.Replace(targetPath, "+", "%2B", -1)
 	}
@@ -124,7 +124,7 @@ func (storage *PublishedStorage) PutFile(path string, sourceFilename string) err
 }
 
 func (storage *PublishedStorage) Remove(path string) error {
-	targetPath := filepath.Join(storage.repository, storage.prefix, path)
+	targetPath := pathutil.Join(storage.repository, storage.prefix, path)
 	if storage.plusWorkaround {
 		targetPath = strings.Replace(targetPath, "+", "%2B", -1)
 	}
@@ -184,11 +184,11 @@ func (storage *PublishedStorage) LinkFromPool(publishedPrefix, publishedRelPath,
 
 	defer cleanup()
 
-	return storage.PutFile(filepath.Join(publishedPrefix, publishedRelPath, fileName), sourceFilename)
+	return storage.PutFile(pathutil.Join(publishedPrefix, publishedRelPath, fileName), sourceFilename)
 }
 
 func (storage *PublishedStorage) Filelist(prefix string) ([]string, error) {
-    searchPattern := filepath.Join(storage.repository, storage.prefix, prefix, "*")
+	searchPattern := pathutil.Join(storage.repository, storage.prefix, prefix, "*")
 	params := services.NewSearchParams()
 	params.Pattern = searchPattern
 
@@ -213,8 +213,8 @@ func (storage *PublishedStorage) Filelist(prefix string) ([]string, error) {
 }
 
 func (storage *PublishedStorage) RenameFile(oldName, newName string) error {
-	oldTarget := filepath.Join(storage.repository, storage.prefix, oldName)
-	newTarget := filepath.Join(storage.repository, storage.prefix, newName)
+	oldTarget := pathutil.Join(storage.repository, storage.prefix, oldName)
+	newTarget := pathutil.Join(storage.repository, storage.prefix, newName)
 
 	if storage.plusWorkaround {
 		oldTarget = strings.Replace(oldTarget, "+", "%2B", -1)
@@ -231,8 +231,8 @@ func (storage *PublishedStorage) RenameFile(oldName, newName string) error {
 }
 
 func (storage *PublishedStorage) SymLink(src string, dst string) error {
-	oldTarget := filepath.Join(storage.repository, storage.prefix, src)
-	newTarget := filepath.Join(storage.repository, storage.prefix, dst)
+	oldTarget := pathutil.Join(storage.repository, storage.prefix, src)
+	newTarget := pathutil.Join(storage.repository, storage.prefix, dst)
 
 	if storage.plusWorkaround {
 		oldTarget = strings.Replace(oldTarget, "+", "%2B", -1)
@@ -257,7 +257,7 @@ func (storage *PublishedStorage) HardLink(src string, dst string) error {
 }
 
 func (storage *PublishedStorage) FileExists(path string) (bool, error) {
-    targetPath := filepath.Join(storage.repository, storage.prefix, path)
+	targetPath := pathutil.Join(storage.repository, storage.prefix, path)
 	if storage.plusWorkaround {
 		targetPath = strings.Replace(targetPath, "+", "%2B", -1)
 	}
@@ -277,7 +277,7 @@ func (storage *PublishedStorage) FileExists(path string) (bool, error) {
 }
 
 func (storage *PublishedStorage) ReadLink(path string) (string, error) {
-    targetPath := filepath.Join(storage.repository, storage.prefix, path)
+	targetPath := pathutil.Join(storage.repository, storage.prefix, path)
 	if storage.plusWorkaround {
 		targetPath = strings.Replace(targetPath, "+", "%2B", -1)
 	}
@@ -288,9 +288,9 @@ func (storage *PublishedStorage) ReadLink(path string) (string, error) {
 	}
 
 	for k, v := range props.Properties {
-	    if k == "SymLink" && len(v) > 0 {
-	        return v[0], nil
-	    }
+		if k == "SymLink" && len(v) > 0 {
+			return v[0], nil
+		}
 	}
 
 	return "", nil

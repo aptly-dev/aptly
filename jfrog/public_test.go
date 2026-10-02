@@ -355,7 +355,7 @@ func (s *PublishedStorageSuite) TestRemoveDirsDelegatesToRemove(c *C) {
 func (s *PublishedStorageSuite) TestLinkFromPoolDelegatesToPutFile(c *C) {
 	err := s.storage.LinkFromPool("", "pool/main/p", "pkg.deb", nil, "/tmp/source.deb", aptly_utils.ChecksumInfo{}, false)
 	c.Assert(err, IsNil)
-	c.Assert(s.manager.uploadParams[0].Target, Equals, filepath.Join("repo", "prefix", "pool/main/p", "pkg.deb"))
+	c.Assert(s.manager.uploadParams[0].Target, Equals, path.Join("repo", "prefix", "pool/main/p", "pkg.deb"))
 }
 
 func (s *PublishedStorageSuite) TestLinkFromPoolUsesLocalPoolFullPath(c *C) {
@@ -390,7 +390,7 @@ func (s *PublishedStorageSuite) TestFilelist(c *C) {
 	list, err := s.storage.Filelist("pool/main")
 	c.Assert(err, IsNil)
 	c.Assert(list, DeepEquals, []string{"pool/main/a/a.deb", "pool/main/b/b.deb"})
-	c.Assert(s.manager.searchParams[0].Pattern, Equals, filepath.Join("repo", "prefix", "pool/main", "*"))
+	c.Assert(s.manager.searchParams[0].Pattern, Equals, path.Join("repo", "prefix", "pool/main", "*"))
 }
 
 func (s *PublishedStorageSuite) TestFilelistPlusWorkaroundAndSearchError(c *C) {
@@ -412,8 +412,8 @@ func (s *PublishedStorageSuite) TestRenameFile(c *C) {
 	err := s.storage.RenameFile("old+name", "new+name")
 	c.Assert(err, IsNil)
 	c.Assert(len(s.manager.moveParams), Equals, 1)
-	c.Assert(s.manager.moveParams[0].Pattern, Equals, filepath.Join("repo", "prefix", "old+name"))
-	c.Assert(s.manager.moveParams[0].Target, Equals, filepath.Join("repo", "prefix", "new+name"))
+	c.Assert(s.manager.moveParams[0].Pattern, Equals, path.Join("repo", "prefix", "old+name"))
+	c.Assert(s.manager.moveParams[0].Target, Equals, path.Join("repo", "prefix", "new+name"))
 	c.Assert(s.manager.moveParams[0].Flat, Equals, true)
 }
 
@@ -422,16 +422,16 @@ func (s *PublishedStorageSuite) TestRenameFilePlusWorkaroundAndError(c *C) {
 	s.manager.moveErr = errors.New("move failed")
 	err := s.storage.RenameFile("old+name", "new+name")
 	c.Assert(err, ErrorMatches, "move failed")
-	c.Assert(s.manager.moveParams[0].Pattern, Equals, filepath.Join("repo", "prefix", "old%2Bname"))
-	c.Assert(s.manager.moveParams[0].Target, Equals, filepath.Join("repo", "prefix", "new%2Bname"))
+	c.Assert(s.manager.moveParams[0].Pattern, Equals, path.Join("repo", "prefix", "old%2Bname"))
+	c.Assert(s.manager.moveParams[0].Target, Equals, path.Join("repo", "prefix", "new%2Bname"))
 }
 
 func (s *PublishedStorageSuite) TestSymLinkAndHardLink(c *C) {
 	err := s.storage.SymLink("src+name", "dst+name")
 	c.Assert(err, IsNil)
 	c.Assert(len(s.manager.copyParams), Equals, 1)
-	c.Assert(s.manager.copyParams[0].Pattern, Equals, filepath.Join("repo", "prefix", "src+name"))
-	c.Assert(s.manager.copyParams[0].Target, Equals, filepath.Join("repo", "prefix", "dst+name"))
+	c.Assert(s.manager.copyParams[0].Pattern, Equals, path.Join("repo", "prefix", "src+name"))
+	c.Assert(s.manager.copyParams[0].Target, Equals, path.Join("repo", "prefix", "dst+name"))
 	c.Assert(s.manager.copyParams[0].Flat, Equals, true)
 	targetProps := s.manager.copyParams[0].TargetProps.ToMap()
 	c.Assert(targetProps["SymLink"], DeepEquals, []string{"src+name"})
@@ -447,8 +447,8 @@ func (s *PublishedStorageSuite) TestSymLinkPlusWorkaroundAndError(c *C) {
 
 	err := s.storage.SymLink("src+name", "dst+name")
 	c.Assert(err, ErrorMatches, "copy failed")
-	c.Assert(s.manager.copyParams[0].Pattern, Equals, filepath.Join("repo", "prefix", "src%2Bname"))
-	c.Assert(s.manager.copyParams[0].Target, Equals, filepath.Join("repo", "prefix", "dst%2Bname"))
+	c.Assert(s.manager.copyParams[0].Pattern, Equals, path.Join("repo", "prefix", "src%2Bname"))
+	c.Assert(s.manager.copyParams[0].Target, Equals, path.Join("repo", "prefix", "dst%2Bname"))
 }
 
 func (s *PublishedStorageSuite) TestFileExists(c *C) {
@@ -456,7 +456,7 @@ func (s *PublishedStorageSuite) TestFileExists(c *C) {
 	ok, err := s.storage.FileExists("pool/x")
 	c.Assert(err, IsNil)
 	c.Assert(ok, Equals, true)
-	c.Assert(s.manager.searchParams[0].Pattern, Equals, filepath.Join("repo", "prefix", "pool/x"))
+	c.Assert(s.manager.searchParams[0].Pattern, Equals, path.Join("repo", "prefix", "pool/x"))
 
 	s.manager.searchReader = content.NewEmptyContentReader("results")
 	ok, err = s.storage.FileExists("pool/y")
@@ -470,7 +470,7 @@ func (s *PublishedStorageSuite) TestFileExistsSearchErrorAndPlusWorkaround(c *C)
 	ok, err := s.storage.FileExists("pool/a+b")
 	c.Assert(ok, Equals, false)
 	c.Assert(err, ErrorMatches, "search failed")
-	c.Assert(s.manager.searchParams[0].Pattern, Equals, filepath.Join("repo", "prefix", "pool/a%2Bb"))
+	c.Assert(s.manager.searchParams[0].Pattern, Equals, path.Join("repo", "prefix", "pool/a%2Bb"))
 }
 
 func (s *PublishedStorageSuite) TestReadLink(c *C) {
