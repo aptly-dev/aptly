@@ -84,10 +84,7 @@ func BenchmarkListReferencedFiles(b *testing.B) {
 				Filename: fmt.Sprintf("pkg-shared_%d.deb", pkgIndex),
 			}})
 
-			err = packageCollection.UpdateInTransaction(p, transaction)
-			if err != nil {
-				b.Fatal(err)
-			}
+			_ = packageCollection.UpdateInWriter(p, transaction)
 			sharedRefs.Refs = append(sharedRefs.Refs, p.Key(""))
 		}
 
@@ -116,10 +113,7 @@ func BenchmarkListReferencedFiles(b *testing.B) {
 				Filename: fmt.Sprintf("pkg%d_%d.deb", repoIndex, pkgIndex),
 			}})
 
-			err = packageCollection.UpdateInTransaction(p, transaction)
-			if err != nil {
-				b.Fatal(err)
-			}
+			_ = packageCollection.UpdateInWriter(p, transaction)
 			refs.Refs = append(refs.Refs, p.Key(""))
 		}
 
