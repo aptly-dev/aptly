@@ -2,6 +2,7 @@
     "rootDir": "${HOME}/.aptly",
     "logLevel": "debug",
     "logFormat": "default",
+    "jfrogLogLevel": "info",
     "databaseOpenAttempts": 10,
     "architectures": [],
     "acquireByHashAlgorithms": [

@@ -14,6 +14,7 @@ import (
 	"github.com/jfrog/jfrog-client-go/artifactory/services"
 	"github.com/jfrog/jfrog-client-go/artifactory/services/utils"
 	"github.com/jfrog/jfrog-client-go/config"
+	jfroglog "github.com/jfrog/jfrog-client-go/utils/log"
 	"github.com/pkg/errors"
 )
 
@@ -35,6 +36,29 @@ var (
 
 func normalizeArtifactoryURL(rawURL string) string {
 	return strings.TrimRight(strings.TrimSpace(rawURL), "/")
+}
+
+// SetupJFrogLogger configures JFrog client logging using the requested level.
+func SetupJFrogLogger(level string) error {
+	var loggerLevel jfroglog.LevelType
+
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "", "info":
+		loggerLevel = jfroglog.INFO
+	case "error":
+		loggerLevel = jfroglog.ERROR
+	case "warn":
+		loggerLevel = jfroglog.WARN
+	case "debug":
+		loggerLevel = jfroglog.DEBUG
+	case "verbose":
+		loggerLevel = jfroglog.VERBOSE
+	default:
+		return fmt.Errorf("invalid JFrog log level %q: expected error, warn, info, debug, or verbose", level)
+	}
+
+	jfroglog.SetLogger(jfroglog.NewLogger(loggerLevel, nil))
+	return nil
 }
 
 func createJFrogConfig(url, user, password, apiKey, accessToken string, retries int) (config.Config, error) {

@@ -137,6 +137,9 @@ func (context *AptlyContext) config() *utils.ConfigStructure {
 			context.StructuredLogging(false)
 			utils.SetupDefaultLogger(utils.Config.LogLevel)
 		}
+		if err := jfrog.SetupJFrogLogger(utils.Config.JFrogLogLevel); err != nil {
+			Fatal(err)
+		}
 
 		context.configLoaded = true
 

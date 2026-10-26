@@ -17,6 +17,7 @@ type ConfigStructure struct { // nolint: maligned
 	RootDir              string   `json:"rootDir"                       yaml:"root_dir"`
 	LogLevel             string   `json:"logLevel"                      yaml:"log_level"`
 	LogFormat            string   `json:"logFormat"                     yaml:"log_format"`
+	JFrogLogLevel        string   `json:"jfrogLogLevel,omitempty"       yaml:"jfrog_log_level,omitempty"`
 	DatabaseOpenAttempts int      `json:"databaseOpenAttempts"          yaml:"database_open_attempts"`
 	Architectures        []string `json:"architectures"                 yaml:"architectures"`
 	// Hash algorithms to write Acquire-By-Hash entries for. Each one costs a
@@ -345,6 +346,7 @@ var Config = ConfigStructure{
 	EnableMetricsEndpoint:  false,
 	LogLevel:               "info",
 	LogFormat:              "default",
+	JFrogLogLevel:          "info",
 	ServeInAPIMode:         false,
 	EnableSwaggerEndpoint:  false,
 }
