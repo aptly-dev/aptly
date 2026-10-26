@@ -3,6 +3,7 @@ package jfrog
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/jfrog/jfrog-client-go/artifactory/services"
 	jfrogutils "github.com/jfrog/jfrog-client-go/artifactory/services/utils"
 	"github.com/jfrog/jfrog-client-go/utils/io/content"
+	jfroglog "github.com/jfrog/jfrog-client-go/utils/log"
 	. "gopkg.in/check.v1"
 )
 
@@ -674,6 +676,46 @@ func (s *PublishedStorageSuite) TestCreateJFrogConfigUsesExplicitRetries(c *C) {
 	serviceConfig, err = createJFrogConfig("https://example.jfrog.io/artifactory", "user", "password", "", "", 4)
 	c.Assert(err, IsNil)
 	c.Check(serviceConfig.GetHttpRetries(), Equals, 4)
+}
+
+func TestSetupJFrogLoggerLevels(t *testing.T) {
+	previousLogger := jfroglog.GetLogger()
+	defer jfroglog.SetLogger(previousLogger)
+
+	tests := []struct {
+		level    string
+		expected jfroglog.LevelType
+	}{
+		{level: "error", expected: jfroglog.ERROR},
+		{level: "warn", expected: jfroglog.WARN},
+		{level: "info", expected: jfroglog.INFO},
+		{level: "debug", expected: jfroglog.DEBUG},
+		{level: "verbose", expected: jfroglog.VERBOSE},
+		{level: "", expected: jfroglog.INFO},
+	}
+	for _, tt := range tests {
+		if err := SetupJFrogLogger(tt.level); err != nil {
+			t.Fatalf("SetupJFrogLogger(%q) returned error: %v", tt.level, err)
+		}
+		logger, ok := jfroglog.GetLogger().(*jfroglog.JfrogLogger)
+		if !ok {
+			t.Fatalf("logger for level %q has type %T", tt.level, jfroglog.GetLogger())
+		}
+		if logger.GetLogLevel() != tt.expected {
+			t.Errorf("logger level for %q = %v, want %v", tt.level, logger.GetLogLevel(), tt.expected)
+		}
+		if logger.ErrorLog.Writer() == io.Discard {
+			t.Errorf("logger for level %q should still write errors", tt.level)
+		}
+	}
+
+	previous := jfroglog.GetLogger()
+	if err := SetupJFrogLogger("not-a-level"); err == nil {
+		t.Fatal("invalid log level was accepted")
+	}
+	if jfroglog.GetLogger() != previous {
+		t.Fatal("invalid log level changed the configured logger")
+	}
 }
 
 func (s *PublishedStorageSuite) TestNewPublishedStorageRaw(c *C) {

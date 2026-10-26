@@ -34,7 +34,12 @@ func (s *ConfigSuite) TestLoadConfig(c *C) {
 	c.Check(s.config.PublishConcurrency, Equals, 3)
 	c.Check(s.config.DownloadRetries, Equals, 2)
 	c.Check(s.config.UploadRetries, Equals, 5)
+	c.Check(s.config.JFrogLogLevel, Equals, "error")
 	c.Check(defaults.UploadRetries, Equals, 0)
+}
+
+func (s *ConfigSuite) TestDefaultJFrogLogLevel(c *C) {
+	c.Check(Config.JFrogLogLevel, Equals, "info")
 }
 
 func (s *ConfigSuite) TestLoadConfigJFrogPoolStorage(c *C) {
@@ -264,6 +269,7 @@ func (s *ConfigSuite) TestLoadYAMLConfig(c *C) {
   c.Check(s.config.S3PublishRoots["test"].PublishConcurrency, Equals, 8)
   c.Check(s.config.DownloadRetries, Equals, 2)
   c.Check(s.config.UploadRetries, Equals, 5)
+  c.Check(s.config.JFrogLogLevel, Equals, "debug")
 }
 
 func (s *ConfigSuite) TestLoadYAMLConfigJFrogPoolStorage(c *C) {
@@ -421,7 +427,7 @@ func (s *ConfigSuite) TestLoadEmptyConfig(c *C) {
 	c.Assert(err.Error(), Equals, "invalid yaml (EOF) or json (EOF)")
 }
 
-const configFile = `{"rootDir": "/opt/aptly/", "downloadConcurrency": 33, "databaseOpenAttempts": 33, "publishConcurrency": 3, "downloadRetries": 2, "uploadRetries": 5}`
+const configFile = `{"rootDir": "/opt/aptly/", "downloadConcurrency": 33, "databaseOpenAttempts": 33, "publishConcurrency": 3, "downloadRetries": 2, "uploadRetries": 5, "jfrogLogLevel": "error"}`
 const configFileJFrogJSON = `{
   "rootDir": "/opt/aptly/",
   "JFrogPublishEndpoints": {
@@ -449,6 +455,7 @@ const configFileJFrogJSON = `{
 const configFileYAML = `root_dir: /opt/aptly/
 log_level: error
 log_format: json
+jfrog_log_level: debug
 database_open_attempts: 10
 architectures:
     - amd64

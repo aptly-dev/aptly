@@ -1,6 +1,7 @@
 root_dir: ${HOME}/.aptly
 log_level: debug
 log_format: default
+jfrog_log_level: info
 database_open_attempts: 10
 architectures: []
 acquire_by_hash_algorithms:
