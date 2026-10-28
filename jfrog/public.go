@@ -251,9 +251,12 @@ func (storage *PublishedStorage) LinkFromPool(publishedPrefix, publishedRelPath,
 }
 
 func (storage *PublishedStorage) Filelist(prefix string) ([]string, error) {
-	searchPattern := pathutil.Join(storage.repository, storage.prefix, prefix, "*")
+	root := pathutil.Join(storage.repository, storage.prefix, prefix)
+	if storage.plusWorkaround {
+		root = strings.ReplaceAll(root, "+", "%2B")
+	}
 	params := services.NewSearchParams()
-	params.Pattern = searchPattern
+	params.Pattern = root + "/*"
 
 	reader, err := storage.manager.SearchFiles(params)
 	if err != nil {
@@ -263,13 +266,35 @@ func (storage *PublishedStorage) Filelist(prefix string) ([]string, error) {
 
 	var paths []string
 
-	for element := new(utils.ResultItem); reader.NextRecord(element) == nil; element = new(utils.ResultItem) {
-		path := element.Path + "/" + element.Name
-		relPath := strings.TrimPrefix(path, storage.repository+"/"+storage.prefix+"/")
-		if storage.plusWorkaround {
-			relPath = strings.Replace(relPath, "%2B", "+", -1)
+	if !reader.IsEmpty() {
+		for {
+			element := new(utils.ResultItem)
+			if err := reader.NextRecord(element); err != nil {
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				return nil, fmt.Errorf("error reading jfrog publication listing: %w", err)
+			}
+
+			fullPath := pathutil.Join(element.Path, element.Name)
+			if element.Repo != "" {
+				fullPath = pathutil.Join(element.Repo, element.Path, element.Name)
+			}
+			if storage.plusWorkaround {
+				fullPath = strings.ReplaceAll(fullPath, "+", "%2B")
+			}
+			if !strings.HasPrefix(fullPath, root+"/") {
+				return nil, fmt.Errorf("search result path %q is outside publication prefix %q", fullPath, root)
+			}
+			relPath := strings.TrimPrefix(fullPath, root+"/")
+			if storage.plusWorkaround {
+				relPath = strings.ReplaceAll(relPath, "%2B", "+")
+			}
+			paths = append(paths, relPath)
 		}
-		paths = append(paths, relPath)
+	}
+	if err := reader.GetError(); err != nil {
+		return nil, fmt.Errorf("error reading jfrog publication listing: %w", err)
 	}
 
 	return paths, nil
