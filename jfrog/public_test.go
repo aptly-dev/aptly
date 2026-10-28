@@ -493,23 +493,104 @@ func (s *PublishedStorageSuite) TestFilelist(c *C) {
 
 	list, err := s.storage.Filelist("pool/main")
 	c.Assert(err, IsNil)
-	c.Assert(list, DeepEquals, []string{"pool/main/a/a.deb", "pool/main/b/b.deb"})
+	c.Assert(list, DeepEquals, []string{"a/a.deb", "b/b.deb"})
 	c.Assert(s.manager.searchParams[0].Pattern, Equals, path.Join("repo", "prefix", "pool/main", "*"))
+}
+
+func (s *PublishedStorageSuite) TestFilelistRelativePaths(c *C) {
+	for _, test := range []struct {
+		name          string
+		storagePrefix string
+		queryPrefix   string
+		result        jfrogutils.ResultItem
+		want          string
+		pattern       string
+	}{
+		{"standard AQL", "prefix", "pool/main", jfrogutils.ResultItem{Repo: "repo", Path: "prefix/pool/main/a", Name: "a.deb"}, "a/a.deb", "repo/prefix/pool/main/*"},
+		{"nested publication", "prefix", "nested/publication/pool/main", jfrogutils.ResultItem{Repo: "repo", Path: "prefix/nested/publication/pool/main/a", Name: "a.deb"}, "a/a.deb", "repo/prefix/nested/publication/pool/main/*"},
+		{"no storage prefix", "", "nested/pool/main", jfrogutils.ResultItem{Repo: "repo", Path: "nested/pool/main/a", Name: "a.deb"}, "a/a.deb", "repo/nested/pool/main/*"},
+		{"legacy without storage prefix", "", "pool/main", jfrogutils.ResultItem{Path: "repo/pool/main/a", Name: "a.deb"}, "a/a.deb", "repo/pool/main/*"},
+		{"repository root", "", "", jfrogutils.ResultItem{Repo: "repo", Path: ".", Name: "a.deb"}, "a.deb", "repo/*"},
+		{"literal plus without workaround", "prefix", "pool/main", jfrogutils.ResultItem{Repo: "repo", Path: "prefix/pool/main", Name: "a%2Bb.deb"}, "a%2Bb.deb", "repo/prefix/pool/main/*"},
+	} {
+		c.Log(test.name)
+		s.storage.prefix = test.storagePrefix
+		s.manager.searchReader = createReader(c, []jfrogutils.ResultItem{test.result})
+		list, err := s.storage.Filelist(test.queryPrefix)
+		c.Assert(err, IsNil)
+		c.Assert(list, DeepEquals, []string{test.want})
+		c.Assert(s.manager.searchParams[len(s.manager.searchParams)-1].Pattern, Equals, test.pattern)
+	}
+}
+
+func (s *PublishedStorageSuite) TestFilelistRejectsOutsidePrefix(c *C) {
+	for _, result := range []jfrogutils.ResultItem{
+		{Repo: "repo", Path: "prefix/pool/main-other", Name: "a.deb"},
+		{Repo: "repo", Path: "prefix/other", Name: "a.deb"},
+		{Repo: "other-repo", Path: "prefix/pool/main", Name: "a.deb"},
+		{Path: "repo/prefix/pool/main-other", Name: "a.deb"},
+		{Repo: "repo", Path: "prefix/pool/main", Name: "../a.deb"},
+	} {
+		c.Logf("result: %+v", result)
+		s.manager.searchReader = createReader(c, []jfrogutils.ResultItem{
+			{Repo: "repo", Path: "prefix/pool/main", Name: "valid.deb"},
+			result,
+		})
+		list, err := s.storage.Filelist("pool/main")
+		c.Assert(err, ErrorMatches, `.*outside.*`)
+		c.Assert(list, HasLen, 0)
+	}
 }
 
 func (s *PublishedStorageSuite) TestFilelistPlusWorkaroundAndSearchError(c *C) {
 	s.storage.plusWorkaround = true
+	s.storage.prefix = "pre+fix"
 	s.manager.searchReader = createReader(c, []jfrogutils.ResultItem{
-		{Path: "repo/prefix/pool/main", Name: "a%2Bb.deb", Actual_Md5: "m1"},
+		{Repo: "repo", Path: "pre%2Bfix/nested%2Bpublication/pool/main/a%2Bb", Name: "a%2Bb.deb", Actual_Md5: "m1"},
+		{Path: "repo/pre%2Bfix/nested%2Bpublication/pool/main", Name: "legacy%2Bname.deb"},
 	})
 
-	list, err := s.storage.Filelist("pool/main")
+	list, err := s.storage.Filelist("nested+publication/pool/main")
 	c.Assert(err, IsNil)
-	c.Assert(list, DeepEquals, []string{"pool/main/a+b.deb"})
+	c.Assert(list, DeepEquals, []string{"a+b/a+b.deb", "legacy+name.deb"})
+	c.Assert(s.manager.searchParams[0].Pattern, Equals, "repo/pre%2Bfix/nested%2Bpublication/pool/main/*")
 
 	s.manager.searchErr = errors.New("search failed")
 	_, err = s.storage.Filelist("pool/main")
 	c.Assert(err, ErrorMatches, "search failed")
+}
+
+func (s *PublishedStorageSuite) TestFilelistEmpty(c *C) {
+	for _, reader := range []*content.ContentReader{
+		content.NewEmptyContentReader("results"),
+		createReader(c, []jfrogutils.ResultItem{}),
+	} {
+		s.manager.searchReader = reader
+		list, err := s.storage.Filelist("pool/main")
+		c.Assert(err, IsNil)
+		c.Assert(list, HasLen, 0)
+	}
+}
+
+func (s *PublishedStorageSuite) TestFilelistMalformedReader(c *C) {
+	s.manager.searchReader = createMalformedReader(c)
+	list, err := s.storage.Filelist("pool/main")
+	c.Assert(err, NotNil)
+	c.Assert(list, HasLen, 0)
+}
+
+func (s *PublishedStorageSuite) TestFilelistPartialReaderErrors(c *C) {
+	for _, data := range []string{
+		`{"results":[{"repo":"repo","path":"prefix/pool/main","name":"valid.deb"},{"name":`,
+		`{"results":[{"repo":"repo","path":"prefix/pool/main","name":"valid.deb"},{"name":42}]}`,
+	} {
+		filePath := filepath.Join(c.MkDir(), "partial-results.json")
+		c.Assert(os.WriteFile(filePath, []byte(data), 0o644), IsNil)
+		s.manager.searchReader = content.NewContentReader(filePath, "results")
+		list, err := s.storage.Filelist("pool/main")
+		c.Check(err, NotNil)
+		c.Check(list, HasLen, 0)
+	}
 }
 
 func (s *PublishedStorageSuite) TestRenameFile(c *C) {
