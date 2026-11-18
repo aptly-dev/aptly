@@ -738,14 +738,28 @@ func (repo *RemoteRepo) restoreSHA512OnlyFiles(p *Package, packageCollection *Pa
 	}
 
 	// packageRefs is built from a list unique by ShortKey, so at most one ref matches.
+	// SplitRefList stores refs in hashed buckets; iterate each bucket and binary-search.
 	prefix := append(p.ShortKey(""), ' ')
-	refs := repo.packageRefs.Refs
-	i := sort.Search(len(refs), func(j int) bool { return bytes.Compare(refs[j], prefix) >= 0 })
-	if i == len(refs) || !bytes.HasPrefix(refs[i], prefix) {
+	var foundRef []byte
+	var err error
+	err = repo.packageRefs.ForEachBucket(func(digest []byte, bucket *PackageRefList) error {
+		if foundRef != nil {
+			return nil // already found
+		}
+		i := sort.Search(bucket.Len(), func(j int) bool { return bytes.Compare(bucket.Refs[j], prefix) >= 0 })
+		if i < bucket.Len() && bytes.HasPrefix(bucket.Refs[i], prefix) {
+			foundRef = bucket.Refs[i]
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if foundRef == nil {
 		return nil
 	}
 
-	prevP, err := packageCollection.ByKey(refs[i])
+	prevP, err := packageCollection.ByKey(foundRef)
 	if errors.Is(err, database.ErrNotFound) {
 		return nil
 	}

@@ -566,3 +566,17 @@ class UpdateMirror32Test(BaseTest):
             "aptly mirror search -format='{{.ShortKey}}' arch-variant 'Name (3cpio)'",
             "packages",
         )
+
+
+class UpdateMirror33Test(BaseTest):
+    """
+    update mirrors: packages indexed by SHA512 only are not downloaded again
+    """
+    fixtureCmds = [
+        "aptly mirror create --ignore-signatures sha512-only http://repo.aptly.info/system-tests/test_release_sha512 hardy main",
+        "aptly mirror update --ignore-signatures sha512-only",
+    ]
+    configOverride = {
+        "downloadRetries": 0,
+    }
+    runCmd = "aptly mirror update --ignore-signatures sha512-only"
