@@ -580,10 +580,8 @@ func (l *PackageList) Search(dep Dependency, allMatches bool, searchProvided boo
 			return
 		}
 		for _, p := range providers {
-			if dep.Architecture == "" || p.MatchesArchitecture(dep.Architecture) {
-				if p.MatchesDependency(dep) {
-					searchResults = append(searchResults, p)
-				}
+			if p.MatchesDependency(dep) {
+				searchResults = append(searchResults, p)
 
 				if !allMatches {
 					return
