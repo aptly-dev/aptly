@@ -1,13 +1,14 @@
 {
   "name": "aptly - Go 1.26",
-  "image": "mcr.microsoft.com/devcontainers/go:2-1.26-bookworm",
+  "image": "mcr.microsoft.com/devcontainers/go:2-1.26-trixie",
   "remoteUser": "vscode",
   "updateRemoteUserUID": true,
   "runArgs": ["--network=host"],
-  "initializeCommand": "mkdir -p \"${localEnv:HOME}/.codex\" \"${localEnv:HOME}/.claude\"",
+  "initializeCommand": "mkdir -p \"${localEnv:HOME}/.codex\" \"${localEnv:HOME}/.claude\" \"${localEnv:HOME}/.cline\"",
   "mounts": [
     "source=/etc/ssl/certs/ca-certificates.crt,target=/etc/ssl/certs/ca-certificates.crt,type=bind,readonly",
     "source=${localEnv:HOME}/.ssh,target=/home/vscode/.ssh,type=bind",
+    "source=${localEnv:HOME}/.cline,target=/home/vscode/.cline,type=bind",
     "source=${localEnv:HOME}/.codex,target=/home/vscode/.codex,type=bind",
     "source=${localEnv:HOME}/.claude,target=/home/vscode/.claude,type=bind"
   ],
