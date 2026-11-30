@@ -368,6 +368,11 @@ func (s *PackageListSuite) TestSearch(c *C) {
 	c.Check(s.il2.Search(Dependency{Pkg: "python3-cffi-backend-api-max", Relation: VersionGreaterOrEqual, Version: "9729"}, false, true), DeepEquals, []*Package{python3CFFIBackend})
 	c.Check(s.il2.Search(Dependency{Pkg: "python3-cffi-backend-api-max", Relation: VersionLess, Version: "9729"}, false, true), IsNil)
 	c.Check(s.il2.Search(Dependency{Pkg: "python3-cffi-backend-api-max", Relation: VersionDontCare}, false, true), DeepEquals, []*Package{python3CFFIBackend})
+
+	// Search provides index past the first result
+	python3CFFIBackendNewer := &Package{Name: "python3-cffi-backend", Version: "1.17.1-1", Architecture: "amd64", Provides: []string{"python3-cffi-backend-api-max (= 10498)"}}
+	c.Check(s.il2.Add(python3CFFIBackendNewer), IsNil)
+	c.Check(s.il2.Search(Dependency{Pkg: "python3-cffi-backend-api-max", Relation: VersionEqual, Version: "10498"}, false, true), DeepEquals, []*Package{python3CFFIBackendNewer})
 }
 
 func (s *PackageListSuite) TestFilter(c *C) {
