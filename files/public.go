@@ -440,10 +440,44 @@ func (storage *PublishedStorage) LinkFromPool(publishedPrefix, publishedRelPath,
 		}
 
 		err = dst.Close()
-	} else if storage.linkMethod == LinkMethodSymLink {
-		err = localSourcePool.Symlink(sourcePath, destinationPath)
 	} else {
-		err = localSourcePool.Link(sourcePath, destinationPath)
+		linkTargetMatches := func() (bool, error) {
+			if storage.linkMethod == LinkMethodSymLink {
+				target, err := os.Readlink(destinationPath)
+				if err != nil {
+					return false, err
+				}
+				return target == localSourcePool.FullPath(sourcePath), nil
+			}
+
+			srcStat, err := localSourcePool.Stat(sourcePath)
+			if err != nil {
+				return false, err
+			}
+			dstStat, err := os.Stat(destinationPath)
+			if err != nil {
+				return false, err
+			}
+
+			srcSys := srcStat.Sys().(*syscall.Stat_t)
+			dstSys := dstStat.Sys().(*syscall.Stat_t)
+			return srcSys.Ino == dstSys.Ino && srcSys.Dev == dstSys.Dev, nil
+		}
+
+		if storage.linkMethod == LinkMethodSymLink {
+			err = localSourcePool.Symlink(sourcePath, destinationPath)
+		} else {
+			err = localSourcePool.Link(sourcePath, destinationPath)
+		}
+		if os.IsExist(err) {
+			matches, matchErr := linkTargetMatches()
+			if matchErr != nil {
+				return matchErr
+			}
+			if matches {
+				return nil
+			}
+		}
 	}
 
 	return err
