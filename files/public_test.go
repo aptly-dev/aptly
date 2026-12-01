@@ -289,6 +289,38 @@ func (s *PublishedStorageSuite) TestRemoveDirsWithProgress(c *C) {
 	c.Assert(err, IsNil)
 }
 
+func (s *PublishedStorageSuite) TestAsyncRemoveBatchUsesTrashOutsidePublicRoot(c *C) {
+	oldAsyncRemove, hadAsyncRemove := os.LookupEnv("APTLY_ASYNC_REMOVE")
+	c.Assert(os.Unsetenv("APTLY_ASYNC_REMOVE"), IsNil)
+	defer func() {
+		if hadAsyncRemove {
+			_ = os.Setenv("APTLY_ASYNC_REMOVE", oldAsyncRemove)
+		} else {
+			_ = os.Unsetenv("APTLY_ASYNC_REMOVE")
+		}
+	}()
+
+	err := s.storage.MkDir("ppa/dists/squeeze/")
+	c.Assert(err, IsNil)
+	err = s.storage.PutFile("ppa/dists/squeeze/Release", "/dev/null")
+	c.Assert(err, IsNil)
+
+	batch, ok := s.storage.BeginAsyncRemoveBatch().(*asyncRemoveBatchPublishedStorage)
+	c.Assert(ok, Equals, true)
+	err = batch.RemoveDirs("ppa/dists/", nil)
+	c.Assert(err, IsNil)
+
+	_, err = os.Stat(filepath.Join(s.storage.rootPath, ".aptly-trash"))
+	c.Assert(os.IsNotExist(err), Equals, true)
+	_, err = os.Stat(filepath.Join(filepath.Dir(s.storage.rootPath), ".aptly-trash", batch.batchID))
+	c.Assert(err, IsNil)
+
+	err = batch.RollbackAsyncRemoves()
+	c.Assert(err, IsNil)
+	_, err = os.Stat(filepath.Join(s.storage.rootPath, "ppa/dists/squeeze/Release"))
+	c.Assert(err, IsNil)
+}
+
 func (s *PublishedStorageSuite) TestRemove(c *C) {
 	err := s.storage.MkDir("ppa/dists/squeeze/")
 	c.Assert(err, IsNil)

@@ -167,7 +167,8 @@ func (storage *PublishedStorage) RemoveDirs(path string, progress aptly.Progress
 
 // BeginAsyncRemoveBatch creates an isolated removal batch. Directories removed
 // through the returned storage are renamed into a batch-specific trash
-// directory, then physically deleted only when CommitAsyncRemoves is called.
+// directory outside the public root, then physically deleted only when
+// CommitAsyncRemoves is called.
 func (storage *PublishedStorage) BeginAsyncRemoveBatch() aptly.PublishedStorage {
 	return storage.newAsyncRemoveBatch()
 }
@@ -206,8 +207,12 @@ func (storage *asyncRemoveBatchPublishedStorage) Remove(path string) error {
 	return storage.stageAsyncRemove(path, fullPath)
 }
 
+func (storage *asyncRemoveBatchPublishedStorage) trashDir() string {
+	return filepath.Join(filepath.Dir(storage.rootPath), ".aptly-trash", storage.batchID)
+}
+
 func (storage *asyncRemoveBatchPublishedStorage) stageAsyncRemove(path, fullPath string) error {
-	trashDir := filepath.Join(storage.rootPath, ".aptly-trash", storage.batchID)
+	trashDir := storage.trashDir()
 	if err := os.MkdirAll(trashDir, 0777); err != nil {
 		return err
 	}
@@ -240,7 +245,7 @@ func (storage *asyncRemoveBatchPublishedStorage) CommitAsyncRemoves() error {
 		return nil
 	}
 
-	return removeAllFastAsync(filepath.Join(storage.rootPath, ".aptly-trash", storage.batchID))
+	return removeAllFastAsync(storage.trashDir())
 }
 
 // RollbackAsyncRemoves moves directories staged by RemoveDirs in async mode back
@@ -259,7 +264,7 @@ func (storage *asyncRemoveBatchPublishedStorage) RollbackAsyncRemoves() error {
 	}
 
 	if len(entries) > 0 {
-		_ = os.Remove(filepath.Join(storage.rootPath, ".aptly-trash", storage.batchID))
+		_ = os.Remove(storage.trashDir())
 	}
 
 	return nil
