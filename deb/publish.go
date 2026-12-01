@@ -1025,7 +1025,7 @@ func (p *PublishedRepo) Publish(packagePool aptly.PackagePool, publishedStorageP
 			return contentIndex
 		}
 
-		processPackage := func(pkg *Package) (packageWorkResult, error) {
+		processPackage := func(pkg *Package, suppressContentsProgress bool) (packageWorkResult, error) {
 			result := packageWorkResult{hadUdeb: pkg.IsUdeb}
 			addProgress(1)
 
@@ -1082,7 +1082,7 @@ func (p *PublishedRepo) Publish(packagePool aptly.PackagePool, publishedStorageP
 						key := fmt.Sprintf("%s-%v", arch, pkg.IsUdeb)
 						qualifiedName := []byte(pkg.QualifiedName())
 						contentsProgress := progress
-						if parallelPackages {
+						if suppressContentsProgress {
 							contentsProgress = nil
 						}
 						contents := pkg.Contents(packagePool, contentsProgress)
@@ -1166,7 +1166,7 @@ func (p *PublishedRepo) Publish(packagePool aptly.PackagePool, publishedStorageP
 					defer wg.Done()
 					for index := range jobs {
 						packageWorkerTokens <- struct{}{}
-						result, err := processPackage(list.packagesIndex[index])
+						result, err := processPackage(list.packagesIndex[index], true)
 						<-packageWorkerTokens
 						if err != nil {
 							setErr(err)
@@ -1195,7 +1195,7 @@ func (p *PublishedRepo) Publish(packagePool aptly.PackagePool, publishedStorageP
 			}
 		} else {
 			err = list.ForEachIndexed(func(pkg *Package) error {
-				result, err := processPackage(pkg)
+				result, err := processPackage(pkg, false)
 				if err != nil {
 					return err
 				}

@@ -169,6 +169,7 @@ func GetContentsFromDeb(file io.Reader, packageFile string) ([]string, error) {
 			}
 
 			var tarInput io.Reader
+			var tarCloser io.Closer
 
 			switch header.Name {
 			case "data.tar":
@@ -181,8 +182,8 @@ func GetContentsFromDeb(file io.Reader, packageFile string) ([]string, error) {
 					if err != nil {
 						return nil, errors.Wrapf(err, "unable to ungzip data.tar.gz from %s", packageFile)
 					}
-					defer func() { _ = ungzip.Close() }()
 					tarInput = ungzip
+					tarCloser = ungzip
 				}
 			case "data.tar.bz2":
 				tarInput = bzip2.NewReader(bufReader)
@@ -191,12 +192,12 @@ func GetContentsFromDeb(file io.Reader, packageFile string) ([]string, error) {
 				if err != nil {
 					return nil, errors.Wrapf(err, "unable to unxz data.tar.xz from %s", packageFile)
 				}
-				defer func() { _ = unxz.Close() }()
 				tarInput = unxz
+				tarCloser = unxz
 			case "data.tar.lzma":
 				unlzma := lzma.NewReader(bufReader)
-				defer func() { _ = unlzma.Close() }()
 				tarInput = unlzma
+				tarCloser = unlzma
 			case "data.tar.zst":
 				unzstd, err := zstd.NewReader(bufReader)
 				if err != nil {
@@ -213,6 +214,17 @@ func GetContentsFromDeb(file io.Reader, packageFile string) ([]string, error) {
 			for {
 				tarHeader, err := untar.Next()
 				if err == io.EOF {
+					if _, err := io.Copy(io.Discard, tarInput); err != nil {
+						if tarCloser != nil {
+							_ = tarCloser.Close()
+						}
+						return nil, errors.Wrapf(err, "unable to read .tar archive from %s", packageFile)
+					}
+					if tarCloser != nil {
+						if err := tarCloser.Close(); err != nil {
+							return nil, errors.Wrapf(err, "unable to read .tar archive from %s", packageFile)
+						}
+					}
 					return results, nil
 				}
 				if err != nil {
