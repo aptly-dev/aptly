@@ -48,16 +48,40 @@ type fakePool struct {
 
 type fakeLocalPool struct {
 	fakePool
-	statErr error
+	statErr   error
+	statFn    func(string) (os.FileInfo, error)
+	linkFn    func(string, string) error
+	symlinkFn func(string, string) error
+	fullPath  func(string) string
 }
 
-func (p *fakeLocalPool) Stat(path string) (os.FileInfo, error) { return nil, p.statErr }
+func (p *fakeLocalPool) Stat(path string) (os.FileInfo, error) {
+	if p.statFn != nil {
+		return p.statFn(path)
+	}
+	return nil, p.statErr
+}
 func (p *fakeLocalPool) GenerateTempPath(filename string) (string, error) {
 	return "", nil
 }
-func (p *fakeLocalPool) Link(path, dstPath string) error    { return nil }
-func (p *fakeLocalPool) Symlink(path, dstPath string) error { return nil }
-func (p *fakeLocalPool) FullPath(path string) string        { return path }
+func (p *fakeLocalPool) Link(path, dstPath string) error {
+	if p.linkFn != nil {
+		return p.linkFn(path, dstPath)
+	}
+	return nil
+}
+func (p *fakeLocalPool) Symlink(path, dstPath string) error {
+	if p.symlinkFn != nil {
+		return p.symlinkFn(path, dstPath)
+	}
+	return nil
+}
+func (p *fakeLocalPool) FullPath(path string) string {
+	if p.fullPath != nil {
+		return p.fullPath(path)
+	}
+	return path
+}
 
 func (p *fakePool) Verify(poolPath, basename string, checksums *utils.ChecksumInfo, checksumStorage aptly.ChecksumStorage) (string, bool, error) {
 	return "", false, nil
@@ -712,4 +736,50 @@ func (s *DiskFullNoRootSuite) TestLinkFromPoolHardlinkReturnsErrorIfStatFailsWhe
 
 	err := storage.LinkFromPool("", "pool/main/p/pkg", "x.deb", pool, "x", utils.ChecksumInfo{MD5: "x"}, false)
 	c.Assert(err, NotNil)
+}
+
+func (s *DiskFullNoRootSuite) TestLinkFromPoolHardlinkTreatsConcurrentExistingLinkAsSuccess(c *C) {
+	storage := NewPublishedStorage(c.MkDir(), "hardlink", "")
+	source := filepath.Join(s.root, "source.deb")
+	c.Assert(os.WriteFile(source, []byte("x"), 0644), IsNil)
+
+	pool := &fakeLocalPool{
+		statFn: func(path string) (os.FileInfo, error) {
+			c.Check(path, Equals, "x.deb")
+			return os.Stat(source)
+		},
+		linkFn: func(path, dstPath string) error {
+			c.Check(path, Equals, "x.deb")
+			if err := os.Link(source, dstPath); err != nil {
+				return err
+			}
+			return os.ErrExist
+		},
+	}
+
+	err := storage.LinkFromPool("", "pool/main/p/pkg", "x.deb", pool, "x.deb", utils.ChecksumInfo{}, false)
+	c.Assert(err, IsNil)
+}
+
+func (s *DiskFullNoRootSuite) TestLinkFromPoolSymlinkTreatsConcurrentExistingLinkAsSuccess(c *C) {
+	storage := NewPublishedStorage(c.MkDir(), "symlink", "")
+	source := filepath.Join(s.root, "source.deb")
+	c.Assert(os.WriteFile(source, []byte("x"), 0644), IsNil)
+
+	pool := &fakeLocalPool{
+		fullPath: func(path string) string {
+			c.Check(path, Equals, "x.deb")
+			return source
+		},
+		symlinkFn: func(path, dstPath string) error {
+			c.Check(path, Equals, "x.deb")
+			if err := os.Symlink(source, dstPath); err != nil {
+				return err
+			}
+			return os.ErrExist
+		},
+	}
+
+	err := storage.LinkFromPool("", "pool/main/p/pkg", "x.deb", pool, "x.deb", utils.ChecksumInfo{}, false)
+	c.Assert(err, IsNil)
 }
