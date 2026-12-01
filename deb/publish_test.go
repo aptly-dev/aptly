@@ -73,6 +73,49 @@ func (p *FakeStorageProvider) GetPublishedStorage(name string) (aptly.PublishedS
 	return storage, nil
 }
 
+type fakeAsyncPublishedStorage struct {
+	beginCalls      int
+	removeDirsCalls int
+	commitCalls     int
+	rollbackCalls   int
+	removeErr       error
+	commitErr       error
+}
+
+var _ aptly.PublishedStorage = (*fakeAsyncPublishedStorage)(nil)
+
+func (s *fakeAsyncPublishedStorage) BeginAsyncRemoveBatch() aptly.PublishedStorage {
+	s.beginCalls++
+	return s
+}
+
+func (s *fakeAsyncPublishedStorage) CommitAsyncRemoves() error {
+	s.commitCalls++
+	return s.commitErr
+}
+
+func (s *fakeAsyncPublishedStorage) RollbackAsyncRemoves() error {
+	s.rollbackCalls++
+	return nil
+}
+
+func (s *fakeAsyncPublishedStorage) MkDir(string) error           { return nil }
+func (s *fakeAsyncPublishedStorage) PutFile(string, string) error { return nil }
+func (s *fakeAsyncPublishedStorage) RemoveDirs(string, aptly.Progress) error {
+	s.removeDirsCalls++
+	return s.removeErr
+}
+func (s *fakeAsyncPublishedStorage) Remove(string) error { return nil }
+func (s *fakeAsyncPublishedStorage) LinkFromPool(string, string, string, aptly.PackagePool, string, utils.ChecksumInfo, bool) error {
+	return nil
+}
+func (s *fakeAsyncPublishedStorage) Filelist(string) ([]string, error) { return nil, nil }
+func (s *fakeAsyncPublishedStorage) RenameFile(string, string) error   { return nil }
+func (s *fakeAsyncPublishedStorage) SymLink(string, string) error      { return nil }
+func (s *fakeAsyncPublishedStorage) HardLink(string, string) error     { return nil }
+func (s *fakeAsyncPublishedStorage) FileExists(string) (bool, error)   { return false, nil }
+func (s *fakeAsyncPublishedStorage) ReadLink(string) (string, error)   { return "", nil }
+
 type PublishedRepoSuite struct {
 	PackageListMixinSuite
 	repo, repo2, repo3, repo4, repo5    *PublishedRepo
@@ -1384,6 +1427,42 @@ func (s *PublishedRepoRemoveSuite) TestRemoveRepo1and2(c *C) {
 	c.Check(filepath.Join(s.publishedStorage.PublicPath(), "pool/main"), PathExists)
 	c.Check(filepath.Join(s.publishedStorage2.PublicPath(), "ppa/dists/osminog"), PathExists)
 	c.Check(filepath.Join(s.publishedStorage2.PublicPath(), "ppa/pool/contrib"), PathExists)
+}
+
+func (s *PublishedRepoRemoveSuite) TestRemoveCommitsAsyncRemoveBatch(c *C) {
+	storage := &fakeAsyncPublishedStorage{}
+	s.provider.storages[""] = storage
+
+	err := s.collection.Remove(s.provider, "", "ppa", "anaconda", s.factory, nil, false, true)
+	c.Check(err, IsNil)
+	c.Check(storage.beginCalls, Equals, 1)
+	c.Check(storage.removeDirsCalls, Equals, 1)
+	c.Check(storage.commitCalls, Equals, 1)
+	c.Check(storage.rollbackCalls, Equals, 0)
+}
+
+func (s *PublishedRepoRemoveSuite) TestRemoveRollsBackAsyncRemoveBatchOnRemoveError(c *C) {
+	storage := &fakeAsyncPublishedStorage{removeErr: errors.New("remove failed")}
+	s.provider.storages[""] = storage
+
+	err := s.collection.Remove(s.provider, "", "ppa", "anaconda", s.factory, nil, false, true)
+	c.Check(err, ErrorMatches, "published files removal failed, use -force-drop to override: remove failed")
+	c.Check(storage.beginCalls, Equals, 1)
+	c.Check(storage.removeDirsCalls, Equals, 1)
+	c.Check(storage.commitCalls, Equals, 0)
+	c.Check(storage.rollbackCalls, Equals, 1)
+}
+
+func (s *PublishedRepoRemoveSuite) TestRemoveReturnsAsyncCommitError(c *C) {
+	storage := &fakeAsyncPublishedStorage{commitErr: errors.New("commit failed")}
+	s.provider.storages[""] = storage
+
+	err := s.collection.Remove(s.provider, "", "ppa", "anaconda", s.factory, nil, false, true)
+	c.Check(err, ErrorMatches, "commit failed")
+	c.Check(storage.beginCalls, Equals, 1)
+	c.Check(storage.removeDirsCalls, Equals, 1)
+	c.Check(storage.commitCalls, Equals, 1)
+	c.Check(storage.rollbackCalls, Equals, 0)
 }
 
 func (s *PublishedRepoRemoveSuite) TestRemoveRepo1and2SkipCleanup(c *C) {

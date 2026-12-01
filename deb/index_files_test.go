@@ -15,6 +15,42 @@ type IndexFilesSuite struct{}
 
 var _ = Suite(&IndexFilesSuite{})
 
+type indexFilesProgress struct {
+	initCount     int64
+	addCount      int
+	shutdownCount int
+}
+
+func (p *indexFilesProgress) Write(b []byte) (int, error) { return len(b), nil }
+func (p *indexFilesProgress) Start()                      {}
+func (p *indexFilesProgress) Shutdown()                   {}
+func (p *indexFilesProgress) Flush()                      {}
+func (p *indexFilesProgress) InitBar(count int64, _ bool, _ aptly.BarType) {
+	p.initCount = count
+}
+func (p *indexFilesProgress) ShutdownBar() { p.shutdownCount++ }
+func (p *indexFilesProgress) AddBar(count int) {
+	p.addCount += count
+}
+func (p *indexFilesProgress) SetBar(int)                           {}
+func (p *indexFilesProgress) Printf(string, ...interface{})        {}
+func (p *indexFilesProgress) ColoredPrintf(string, ...interface{}) {}
+func (p *indexFilesProgress) PrintfStdErr(string, ...interface{})  {}
+
+type indexFilesSigner struct{}
+
+func (s *indexFilesSigner) Init() error                  { return nil }
+func (s *indexFilesSigner) SetKey(string)                {}
+func (s *indexFilesSigner) SetKeyRing(string, string)    {}
+func (s *indexFilesSigner) SetPassphrase(string, string) {}
+func (s *indexFilesSigner) SetBatch(bool)                {}
+func (s *indexFilesSigner) DetachedSign(_, destination string) error {
+	return os.WriteFile(destination, []byte("signature"), 0644)
+}
+func (s *indexFilesSigner) ClearSign(_, destination string) error {
+	return os.WriteFile(destination, []byte("clearsign"), 0644)
+}
+
 type byHashPublishedStorage struct {
 	fileExists func(string) (bool, error)
 	hardLink   func(string, string) error
@@ -99,6 +135,56 @@ func (s *IndexFilesSuite) TestHashAlgorithmsRejectsUnknownNames(c *C) {
 
 	_, err = (&indexFiles{byHashAlgorithms: []string{"sha256"}}).hashAlgorithms()
 	c.Check(err, NotNil)
+}
+
+func (s *IndexFilesSuite) TestFinalizeAllPublishesIndexesInParallel(c *C) {
+	files := newIndexFiles(&byHashPublishedStorage{}, "dists/squeeze", c.MkDir(), ".tmp", false, nil, true)
+
+	skelWriter, err := files.SkelIndex("main", "i18n/Index").BufWriter()
+	c.Assert(err, IsNil)
+	_, err = skelWriter.WriteString("Index: main\n")
+	c.Assert(err, IsNil)
+
+	releaseWriter, err := files.ReleaseIndex("main", "amd64", false).BufWriter()
+	c.Assert(err, IsNil)
+	_, err = releaseWriter.WriteString("Archive: squeeze\n")
+	c.Assert(err, IsNil)
+
+	progress := &indexFilesProgress{}
+	c.Assert(files.FinalizeAll(progress, nil), IsNil)
+
+	c.Check(progress.initCount, Equals, int64(2))
+	c.Check(progress.addCount, Equals, 2)
+	c.Check(progress.shutdownCount, Equals, 1)
+	c.Check(files.generatedFile(filepath.Join("main", "i18n", "Index")).MD5, Not(Equals), "")
+	c.Check(files.generatedFile(filepath.Join("main", "binary-amd64", "Release")).MD5, Not(Equals), "")
+	c.Check(files.renameMap[filepath.Join("dists/squeeze", "main", "i18n", "Index.tmp")],
+		Equals, filepath.Join("dists/squeeze", "main", "i18n", "Index"))
+	c.Check(files.indexes, HasLen, 0)
+}
+
+func (s *IndexFilesSuite) TestFinalizeAllSignsSerialIndexesAfterParallelIndexes(c *C) {
+	files := newIndexFiles(&byHashPublishedStorage{}, "dists/squeeze", c.MkDir(), ".tmp", false, nil, true)
+
+	parallelWriter, err := files.SkelIndex("main", "i18n/Index").BufWriter()
+	c.Assert(err, IsNil)
+	_, err = parallelWriter.WriteString("Index: main\n")
+	c.Assert(err, IsNil)
+
+	signedWriter, err := files.PackageIndex("main", "amd64", false, true, aptly.DistributionFocal).BufWriter()
+	c.Assert(err, IsNil)
+	_, err = signedWriter.WriteString("installer checksum\n")
+	c.Assert(err, IsNil)
+
+	progress := &indexFilesProgress{}
+	c.Assert(files.FinalizeAll(progress, &indexFilesSigner{}), IsNil)
+
+	c.Check(progress.initCount, Equals, int64(2))
+	c.Check(progress.addCount, Equals, 2)
+	c.Check(progress.shutdownCount, Equals, 1)
+	c.Check(files.renameMap[filepath.Join("dists/squeeze", "main", "installer-amd64", "current", "legacy-images", "SHA256SUMS.tmp.gpg")],
+		Equals, filepath.Join("dists/squeeze", "main", "installer-amd64", "current", "legacy-images", "SHA256SUMS.gpg"))
+	c.Check(files.indexes, HasLen, 0)
 }
 
 func (s *IndexFilesSuite) TestPackageIndexByHashTreatsConcurrentHardlinkAsSuccess(c *C) {
