@@ -1051,18 +1051,29 @@ func (p *PublishedRepo) Publish(packagePool aptly.PackagePool, publishedStorageP
 						}
 					}
 
-					var linkKey strings.Builder
-					linkKey.WriteString(p.Prefix)
-					linkKey.WriteByte(0)
-					linkKey.WriteString(relPath)
+					linkKeys := make([]string, 0, len(pkg.Files()))
 					for _, file := range pkg.Files() {
-						linkKey.WriteByte(0)
-						linkKey.WriteString(file.Filename)
+						linkKeys = append(linkKeys, p.Prefix+"\x00"+filepath.Join(relPath, filepath.Dir(file.Filename), filepath.Base(file.Filename)))
 					}
-					linkMu := linkLock(linkKey.String())
-					linkMu.Lock()
+
+					sort.Strings(linkKeys)
+					uniqueLinkKeys := linkKeys[:0]
+					for _, linkKey := range linkKeys {
+						if len(uniqueLinkKeys) == 0 || linkKey != uniqueLinkKeys[len(uniqueLinkKeys)-1] {
+							uniqueLinkKeys = append(uniqueLinkKeys, linkKey)
+						}
+					}
+
+					linkMus := make([]*sync.Mutex, 0, len(uniqueLinkKeys))
+					for _, linkKey := range uniqueLinkKeys {
+						linkMu := linkLock(linkKey)
+						linkMu.Lock()
+						linkMus = append(linkMus, linkMu)
+					}
 					err := pkg.LinkFromPool(publishedStorage, packagePool, p.Prefix, relPath, forceOverwrite)
-					linkMu.Unlock()
+					for i := len(linkMus) - 1; i >= 0; i-- {
+						linkMus[i].Unlock()
+					}
 					if err != nil {
 						return result, err
 					}
