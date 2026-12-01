@@ -269,6 +269,15 @@ func packageIndexByHash(file *indexFile, ext string, hash string, sum string) er
 	// create the link
 	err = file.parent.publishedStorage.HardLink(src, sumfilePath)
 	if err != nil {
+		if os.IsExist(err) {
+			if exists, existsErr := file.parent.publishedStorage.FileExists(sumfilePath); existsErr != nil {
+				return fmt.Errorf("Acquire-By-Hash: error checking exists of file %s: %s", sumfilePath, existsErr)
+			} else if exists {
+				err = nil
+			}
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("Acquire-By-Hash: error creating hardlink %s: %s", sumfilePath, err)
 	}
 
@@ -292,9 +301,17 @@ func packageIndexByHash(file *indexFile, ext string, hash string, sum string) er
 	}
 
 	// create symlink
-	err = file.parent.publishedStorage.SymLink(filepath.Join(dst, sum), filepath.Join(dst, indexfile))
+	indexPath = filepath.Join(dst, indexfile)
+	err = file.parent.publishedStorage.SymLink(filepath.Join(dst, sum), indexPath)
 	if err != nil {
-		return fmt.Errorf("Acquire-By-Hash: error creating symlink %s: %s", filepath.Join(dst, indexfile), err)
+		if os.IsExist(err) {
+			if target, readErr := file.parent.publishedStorage.ReadLink(indexPath); readErr != nil {
+				return fmt.Errorf("Acquire-By-Hash: error reading symlink %s: %s", indexPath, readErr)
+			} else if target == filepath.Join(dst, sum) {
+				return nil
+			}
+		}
+		return fmt.Errorf("Acquire-By-Hash: error creating symlink %s: %s", indexPath, err)
 	}
 	return nil
 }
