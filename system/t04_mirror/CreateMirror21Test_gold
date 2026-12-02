@@ -1,7 +1,5 @@
 Downloading: http://repo.aptly.info/system-tests/pkg.jenkins.io/debian-stable/binary/InRelease
-Error (retrying): HTTP code 404 while fetching http://repo.aptly.info/system-tests/pkg.jenkins.io/debian-stable/binary/InRelease
-Retrying 0 http://repo.aptly.info/system-tests/pkg.jenkins.io/debian-stable/binary/InRelease...
-Download Error: http://repo.aptly.info/system-tests/pkg.jenkins.io/debian-stable/binary/InRelease
+Download Error: HTTP code 404 while fetching http://repo.aptly.info/system-tests/pkg.jenkins.io/debian-stable/binary/InRelease
 Downloading: http://repo.aptly.info/system-tests/pkg.jenkins.io/debian-stable/binary/Release
 Downloading: http://repo.aptly.info/system-tests/pkg.jenkins.io/debian-stable/binary/Release.gpg
 gpgv: Signature made Wed Dec 13 17:19:55 2023 UTC

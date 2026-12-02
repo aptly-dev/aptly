@@ -1,7 +1,5 @@
 Downloading: http://repo.aptly.info/system-tests/packages.pagerduty.com/pdagent/deb/InRelease
-Error (retrying): HTTP code 404 while fetching http://repo.aptly.info/system-tests/packages.pagerduty.com/pdagent/deb/InRelease
-Retrying 0 http://repo.aptly.info/system-tests/packages.pagerduty.com/pdagent/deb/InRelease...
-Download Error: http://repo.aptly.info/system-tests/packages.pagerduty.com/pdagent/deb/InRelease
+Download Error: HTTP code 404 while fetching http://repo.aptly.info/system-tests/packages.pagerduty.com/pdagent/deb/InRelease
 Downloading: http://repo.aptly.info/system-tests/packages.pagerduty.com/pdagent/deb/Release
 Downloading: http://repo.aptly.info/system-tests/packages.pagerduty.com/pdagent/deb/Release.gpg
 gpgv: Signature made Tue Jun 30 15:56:03 2020 UTC

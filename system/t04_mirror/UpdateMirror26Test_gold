@@ -16,8 +16,8 @@ Downloading: http://repo.aptly.info/system-tests/archive.debian.org/debian-archi
 Downloading: http://repo.aptly.info/system-tests/archive.debian.org/debian-archive/debian/pool/main/b/boost-defaults/libboost-program-options-dev_1.62.0.1_i386.deb
 Mirror `grab` has been updated successfully.
 Packages filtered: 50604 -> 1.
-Retrying 0 http://repo.aptly.info/system-tests/archive.debian.org/debian-archive/debian/dists/stretch/InRelease
-Retrying 0 http://repo.aptly.info/system-tests/archive.debian.org/debian-archive/debian/dists/stretch/InRelease
+Download Error: server returned 404 Not Found while fetching http://repo.aptly.info/system-tests/archive.debian.org/debian-archive/debian/dists/stretch/InRelease
+Download Error: server returned 404 Not Found while fetching http://repo.aptly.info/system-tests/archive.debian.org/debian-archive/debian/dists/stretch/InRelease
 gpgv:                issuer "debian-release@lists.debian.org"
 gpgv:                using RSA key 0146DC6D4A0B2914BDED34DB648ACFD622F3D138
 gpgv:                using RSA key 067E3C456BAE240ACEE88F6FEF0F382A1A7B6500

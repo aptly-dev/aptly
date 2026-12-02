@@ -55,19 +55,19 @@ func (d *GrabDownloader) DownloadWithChecksum(ctx context.Context, url string, d
 	err := fmt.Errorf("no tries available")
 	for maxTries > 0 {
 		err = d.download(ctx, url, destination, expected, ignoreMismatch)
-		if err == nil {
-			// Success
+		if err == nil || !retryableError(err) {
 			break
 		}
-		if retryableError(err) {
-			maxTries--
-			d.log("Retrying %d %s\n", maxTries, url)
-			time.Sleep(delay)
-		} else {
-			// Can't retry
-			d.log("Error (retrying): HTTP code %s while fetching %s\n", err, url)
+		maxTries--
+		if maxTries == 0 {
+			// no tries left, do not wait for nothing
 			break
 		}
+		d.log("Error (retrying, %d tries left): %s while fetching %s\n", maxTries, err, url)
+		time.Sleep(delay)
+	}
+	if err != nil {
+		d.log("Download Error: %s while fetching %s\n", err, url)
 	}
 	return err
 }

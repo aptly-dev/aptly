@@ -15,6 +15,7 @@ import (
 
 	"github.com/aptly-dev/aptly/aptly"
 	"github.com/aptly-dev/aptly/utils"
+	"github.com/cavaliergopher/grab/v3"
 	"github.com/mxk/go-flowrate/flowrate"
 	"github.com/pkg/errors"
 	"github.com/smira/go-ftp-protocol/protocol"
@@ -142,7 +143,11 @@ func retryableError(err error) bool {
 		return true
 	}
 
-	switch err.(type) {
+	switch e := err.(type) {
+	case *Error:
+		return retryableStatusCode(e.Code)
+	case grab.StatusCodeError:
+		return retryableStatusCode(int(e))
 	case *net.OpError:
 		return true
 	case syscall.Errno:
@@ -152,6 +157,14 @@ func retryableError(err error) bool {
 	}
 	// Note: make all errors retryable
 	return true
+}
+
+// retryableStatusCode reports whether a request that failed with this HTTP
+// status code can succeed when sent again: server errors (5xx), 408 Request
+// Timeout and 429 Too Many Requests. Other client errors (e.g. 404 for a
+// missing InRelease) are permanent, so the caller can fall back right away.
+func retryableStatusCode(code int) bool {
+	return code >= 500 || code == http.StatusRequestTimeout || code == http.StatusTooManyRequests
 }
 
 func (downloader *downloaderImpl) newRequest(ctx context.Context, method, url string) (*http.Request, error) {
@@ -180,6 +193,9 @@ func (downloader *downloaderImpl) DownloadWithChecksum(ctx context.Context, url 
 		defer downloader.progress.Flush()
 	}
 	req, err := downloader.newRequest(ctx, "GET", url)
+	if err != nil {
+		return err
+	}
 
 	var temppath string
 	maxTries := downloader.maxTries
@@ -188,38 +204,29 @@ func (downloader *downloaderImpl) DownloadWithChecksum(ctx context.Context, url 
 	const delayMultiplier = 2
 	for maxTries > 0 {
 		temppath, err = downloader.download(req, url, destination, expected, ignoreMismatch)
-
-		if err != nil {
-			if retryableError(err) {
-				if downloader.progress != nil {
-					downloader.progress.Printf("Error (retrying): %s\n", err)
-				}
-				maxTries--
-				time.Sleep(delay)
-				// Sleep exponentially at the next retry, but no longer than delayMax
-				delay *= delayMultiplier
-				if delay > delayMax {
-					delay = delayMax
-				}
-			} else {
-				if downloader.progress != nil {
-					downloader.progress.Printf("Error: %s \n", err)
-				}
-				break
-			}
-		} else {
-			// get out of the loop
+		if err == nil || !retryableError(err) {
+			break
+		}
+		maxTries--
+		if maxTries == 0 {
+			// no tries left, do not wait for nothing
 			break
 		}
 		if downloader.progress != nil {
-			downloader.progress.Printf("Retrying %d %s...\n", maxTries, url)
+			downloader.progress.Printf("Error (retrying, %d tries left): %s\n", maxTries, err)
+		}
+		time.Sleep(delay)
+		// Sleep exponentially at the next retry, but no longer than delayMax
+		delay *= delayMultiplier
+		if delay > delayMax {
+			delay = delayMax
 		}
 	}
 
-	// still an error after retrying, giving up
+	// errors from download() already contain the url
 	if err != nil {
 		if downloader.progress != nil {
-			downloader.progress.Printf("Download Error: %s\n", url)
+			downloader.progress.Printf("Download Error: %s\n", err)
 		}
 		return err
 	}
