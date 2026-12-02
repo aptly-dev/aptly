@@ -483,9 +483,7 @@ class CreateMirror35Test(BaseTest):
     def outputMatchPrepare(self, s):
         s = re.sub(r'Downloading: .*\n', '', s, flags=re.MULTILINE)
         s = re.sub(r'Download Error: .*\n', '', s, flags=re.MULTILINE)
-        s = re.sub(r'Retrying .*\n', '', s, flags=re.MULTILINE)
-        s = re.sub(r'Error \(retrying\): .*\n', '', s, flags=re.MULTILINE)
-        s = re.sub(r'HTTP code 404 while fetching .*\n', '', s, flags=re.MULTILINE)
+        s = re.sub(r'^  HTTP code 404 while fetching .*\n', '', s, flags=re.MULTILINE)
         s = re.sub(r'ERROR: unable to update: .*\n', '', s, flags=re.MULTILINE)
         return s
 

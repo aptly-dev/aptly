@@ -1,6 +1,5 @@
 Downloading: http://repo.aptly.info/system-tests/packages.pagerduty.com/pdagent/deb/InRelease
-Error: HTTP code 404 while fetching http://repo.aptly.info/system-tests/packages.pagerduty.com/pdagent/deb/InRelease 
-Download Error: http://repo.aptly.info/system-tests/packages.pagerduty.com/pdagent/deb/InRelease
+Download Error: HTTP code 404 while fetching http://repo.aptly.info/system-tests/packages.pagerduty.com/pdagent/deb/InRelease
 Downloading: http://repo.aptly.info/system-tests/packages.pagerduty.com/pdagent/deb/Release
 Downloading: http://repo.aptly.info/system-tests/packages.pagerduty.com/pdagent/deb/Release.gpg
 openpgp:  RSA key ID AE0396CFF8253540
