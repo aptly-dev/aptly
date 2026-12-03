@@ -163,6 +163,12 @@ class BaseTest(object):
     gpgFinder = GPGFinder()
     dotFinder = DotFinder()
 
+    def ignore_missing_remove_error(self, _func, _path, exc_info):
+        exc = exc_info[1]
+        if isinstance(exc, FileNotFoundError):
+            return
+        raise exc
+
     def test(self):
         self.prepare()
         try:
@@ -176,8 +182,12 @@ class BaseTest(object):
             self.teardown()
 
     def prepare_remove_all(self):
-        if os.path.exists(os.path.join(os.environ["HOME"], self.aptlyDir)):
-            shutil.rmtree(os.path.join(os.environ["HOME"], self.aptlyDir))
+        aptly_path = os.path.join(os.environ["HOME"], self.aptlyDir)
+        if os.path.exists(aptly_path):
+            try:
+                shutil.rmtree(aptly_path, onerror=self.ignore_missing_remove_error)
+            except FileNotFoundError:
+                pass
         if os.path.exists(os.path.join(os.environ["HOME"], self.aptlyConfigFile)):
             os.remove(os.path.join(os.environ["HOME"], self.aptlyConfigFile))
         if os.path.exists(os.path.join(os.environ["HOME"], ".gnupg", "aptlytest.gpg")):

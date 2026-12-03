@@ -48,16 +48,40 @@ type fakePool struct {
 
 type fakeLocalPool struct {
 	fakePool
-	statErr error
+	statErr   error
+	statFn    func(string) (os.FileInfo, error)
+	linkFn    func(string, string) error
+	symlinkFn func(string, string) error
+	fullPath  func(string) string
 }
 
-func (p *fakeLocalPool) Stat(path string) (os.FileInfo, error) { return nil, p.statErr }
+func (p *fakeLocalPool) Stat(path string) (os.FileInfo, error) {
+	if p.statFn != nil {
+		return p.statFn(path)
+	}
+	return nil, p.statErr
+}
 func (p *fakeLocalPool) GenerateTempPath(filename string) (string, error) {
 	return "", nil
 }
-func (p *fakeLocalPool) Link(path, dstPath string) error    { return nil }
-func (p *fakeLocalPool) Symlink(path, dstPath string) error { return nil }
-func (p *fakeLocalPool) FullPath(path string) string        { return path }
+func (p *fakeLocalPool) Link(path, dstPath string) error {
+	if p.linkFn != nil {
+		return p.linkFn(path, dstPath)
+	}
+	return nil
+}
+func (p *fakeLocalPool) Symlink(path, dstPath string) error {
+	if p.symlinkFn != nil {
+		return p.symlinkFn(path, dstPath)
+	}
+	return nil
+}
+func (p *fakeLocalPool) FullPath(path string) string {
+	if p.fullPath != nil {
+		return p.fullPath(path)
+	}
+	return path
+}
 
 func (p *fakePool) Verify(poolPath, basename string, checksums *utils.ChecksumInfo, checksumStorage aptly.ChecksumStorage) (string, bool, error) {
 	return "", false, nil
@@ -263,6 +287,273 @@ func (s *PublishedStorageSuite) TestRemoveDirsWithProgress(c *C) {
 	p := &fakeProgress{}
 	err = s.storage.RemoveDirs("ppa/dists/", p)
 	c.Assert(err, IsNil)
+}
+
+func (s *PublishedStorageSuite) TestAsyncRemoveBatchUsesTrashOutsidePublicRoot(c *C) {
+	oldAsyncRemove, hadAsyncRemove := os.LookupEnv("APTLY_ASYNC_REMOVE")
+	c.Assert(os.Unsetenv("APTLY_ASYNC_REMOVE"), IsNil)
+	defer func() {
+		if hadAsyncRemove {
+			_ = os.Setenv("APTLY_ASYNC_REMOVE", oldAsyncRemove)
+		} else {
+			_ = os.Unsetenv("APTLY_ASYNC_REMOVE")
+		}
+	}()
+
+	err := s.storage.MkDir("ppa/dists/squeeze/")
+	c.Assert(err, IsNil)
+	err = s.storage.PutFile("ppa/dists/squeeze/Release", "/dev/null")
+	c.Assert(err, IsNil)
+
+	batch, ok := s.storage.BeginAsyncRemoveBatch().(*asyncRemoveBatchPublishedStorage)
+	c.Assert(ok, Equals, true)
+	err = batch.RemoveDirs("ppa/dists/", nil)
+	c.Assert(err, IsNil)
+
+	_, err = os.Stat(filepath.Join(s.storage.rootPath, ".aptly-trash"))
+	c.Assert(os.IsNotExist(err), Equals, true)
+	_, err = os.Stat(filepath.Join(filepath.Dir(s.storage.rootPath), ".aptly-trash", batch.batchID))
+	c.Assert(err, IsNil)
+
+	err = batch.RollbackAsyncRemoves()
+	c.Assert(err, IsNil)
+	_, err = os.Stat(filepath.Join(s.storage.rootPath, "ppa/dists/squeeze/Release"))
+	c.Assert(err, IsNil)
+}
+
+func (s *PublishedStorageSuite) TestAsyncRemoveBatchRemoveAndMissingPath(c *C) {
+	oldAsyncRemove, hadAsyncRemove := os.LookupEnv("APTLY_ASYNC_REMOVE")
+	c.Assert(os.Unsetenv("APTLY_ASYNC_REMOVE"), IsNil)
+	defer func() {
+		if hadAsyncRemove {
+			_ = os.Setenv("APTLY_ASYNC_REMOVE", oldAsyncRemove)
+		} else {
+			_ = os.Unsetenv("APTLY_ASYNC_REMOVE")
+		}
+	}()
+
+	err := s.storage.MkDir("ppa/dists/squeeze/")
+	c.Assert(err, IsNil)
+	err = s.storage.PutFile("ppa/dists/squeeze/Release", "/dev/null")
+	c.Assert(err, IsNil)
+
+	batch := s.storage.BeginAsyncRemoveBatch().(*asyncRemoveBatchPublishedStorage)
+	err = batch.Remove("ppa/dists/squeeze/Release")
+	c.Assert(err, IsNil)
+	err = batch.Remove("ppa/dists/squeeze/missing")
+	c.Assert(err, IsNil)
+
+	c.Check(len(batch.entries), Equals, 1)
+	err = batch.RollbackAsyncRemoves()
+	c.Assert(err, IsNil)
+	_, err = os.Stat(filepath.Join(s.storage.rootPath, "ppa/dists/squeeze/Release"))
+	c.Assert(err, IsNil)
+}
+
+func (s *PublishedStorageSuite) TestAsyncRemoveBatchCommitWithoutEntries(c *C) {
+	batch := s.storage.BeginAsyncRemoveBatch().(*asyncRemoveBatchPublishedStorage)
+	c.Assert(batch.CommitAsyncRemoves(), IsNil)
+	c.Assert(batch.RollbackAsyncRemoves(), IsNil)
+}
+
+func (s *PublishedStorageSuite) TestAsyncRemoveBatchFallsBackToSynchronousRemove(c *C) {
+	oldAsyncRemove, hadAsyncRemove := os.LookupEnv("APTLY_ASYNC_REMOVE")
+	c.Assert(os.Setenv("APTLY_ASYNC_REMOVE", "0"), IsNil)
+	defer func() {
+		if hadAsyncRemove {
+			_ = os.Setenv("APTLY_ASYNC_REMOVE", oldAsyncRemove)
+		} else {
+			_ = os.Unsetenv("APTLY_ASYNC_REMOVE")
+		}
+	}()
+
+	err := s.storage.MkDir("ppa/dists/squeeze/")
+	c.Assert(err, IsNil)
+	err = s.storage.PutFile("ppa/dists/squeeze/Release", "/dev/null")
+	c.Assert(err, IsNil)
+
+	batch := s.storage.BeginAsyncRemoveBatch().(*asyncRemoveBatchPublishedStorage)
+	err = batch.RemoveDirs("ppa/dists/", nil)
+	c.Assert(err, IsNil)
+	c.Check(len(batch.entries), Equals, 0)
+
+	_, err = os.Stat(filepath.Join(s.storage.rootPath, "ppa/dists/squeeze/Release"))
+	c.Assert(os.IsNotExist(err), Equals, true)
+}
+
+func (s *PublishedStorageSuite) TestAsyncRemoveBatchFallsBackToSynchronousFileRemove(c *C) {
+	oldAsyncRemove, hadAsyncRemove := os.LookupEnv("APTLY_ASYNC_REMOVE")
+	c.Assert(os.Setenv("APTLY_ASYNC_REMOVE", "0"), IsNil)
+	defer func() {
+		if hadAsyncRemove {
+			_ = os.Setenv("APTLY_ASYNC_REMOVE", oldAsyncRemove)
+		} else {
+			_ = os.Unsetenv("APTLY_ASYNC_REMOVE")
+		}
+	}()
+
+	err := s.storage.MkDir("ppa/dists/squeeze/")
+	c.Assert(err, IsNil)
+	err = s.storage.PutFile("ppa/dists/squeeze/Release", "/dev/null")
+	c.Assert(err, IsNil)
+
+	batch := s.storage.BeginAsyncRemoveBatch().(*asyncRemoveBatchPublishedStorage)
+	err = batch.Remove("ppa/dists/squeeze/Release")
+	c.Assert(err, IsNil)
+	c.Check(len(batch.entries), Equals, 0)
+
+	_, err = os.Stat(filepath.Join(s.storage.rootPath, "ppa/dists/squeeze/Release"))
+	c.Assert(os.IsNotExist(err), Equals, true)
+}
+
+func (s *PublishedStorageSuite) TestRemoveDirsRollsBackAndReturnsStageError(c *C) {
+	oldAsyncRemove, hadAsyncRemove := os.LookupEnv("APTLY_ASYNC_REMOVE")
+	c.Assert(os.Unsetenv("APTLY_ASYNC_REMOVE"), IsNil)
+	defer func() {
+		if hadAsyncRemove {
+			_ = os.Setenv("APTLY_ASYNC_REMOVE", oldAsyncRemove)
+		} else {
+			_ = os.Unsetenv("APTLY_ASYNC_REMOVE")
+		}
+	}()
+
+	root := filepath.Join(c.MkDir(), "public")
+	storage := NewPublishedStorage(root, "", "")
+	c.Assert(storage.MkDir("ppa/dists/squeeze/"), IsNil)
+	c.Assert(storage.PutFile("ppa/dists/squeeze/Release", "/dev/null"), IsNil)
+	c.Assert(os.WriteFile(filepath.Join(filepath.Dir(root), ".aptly-trash"), []byte("x"), 0644), IsNil)
+
+	err := storage.RemoveDirs("ppa/dists/", nil)
+	c.Assert(err, NotNil)
+}
+
+func (s *PublishedStorageSuite) TestRemoveDirsUsesSynchronousRemoveWhenFastRemoveDisabled(c *C) {
+	oldAsyncRemove, hadAsyncRemove := os.LookupEnv("APTLY_ASYNC_REMOVE")
+	oldFastRemove, hadFastRemove := os.LookupEnv("APTLY_FAST_REMOVE")
+	c.Assert(os.Setenv("APTLY_ASYNC_REMOVE", "0"), IsNil)
+	c.Assert(os.Setenv("APTLY_FAST_REMOVE", "0"), IsNil)
+	defer func() {
+		if hadAsyncRemove {
+			_ = os.Setenv("APTLY_ASYNC_REMOVE", oldAsyncRemove)
+		} else {
+			_ = os.Unsetenv("APTLY_ASYNC_REMOVE")
+		}
+		if hadFastRemove {
+			_ = os.Setenv("APTLY_FAST_REMOVE", oldFastRemove)
+		} else {
+			_ = os.Unsetenv("APTLY_FAST_REMOVE")
+		}
+	}()
+
+	err := s.storage.MkDir("ppa/dists/squeeze/")
+	c.Assert(err, IsNil)
+	err = s.storage.PutFile("ppa/dists/squeeze/Release", "/dev/null")
+	c.Assert(err, IsNil)
+
+	err = s.storage.RemoveDirs("ppa/dists/", nil)
+	c.Assert(err, IsNil)
+	_, err = os.Stat(filepath.Join(s.storage.rootPath, "ppa/dists/squeeze/Release"))
+	c.Assert(os.IsNotExist(err), Equals, true)
+}
+
+func (s *PublishedStorageSuite) TestAsyncRemoveBatchRejectsEmptyPaths(c *C) {
+	batch := s.storage.BeginAsyncRemoveBatch().(*asyncRemoveBatchPublishedStorage)
+	c.Assert(func() { _ = batch.RemoveDirs("", nil) }, PanicMatches, "trying to remove the root directory")
+	c.Assert(func() { _ = batch.Remove("") }, PanicMatches, "trying to remove empty path")
+}
+
+func (s *PublishedStorageSuite) TestAsyncRemoveBatchRollbackReturnsMkdirError(c *C) {
+	blockingFile := filepath.Join(c.MkDir(), "not-a-dir")
+	c.Assert(os.WriteFile(blockingFile, []byte("x"), 0644), IsNil)
+
+	batch := s.storage.BeginAsyncRemoveBatch().(*asyncRemoveBatchPublishedStorage)
+	batch.entries = []asyncRemoveEntry{{
+		original: filepath.Join(blockingFile, "Release"),
+		target:   filepath.Join(c.MkDir(), "Release"),
+	}}
+
+	err := batch.RollbackAsyncRemoves()
+	c.Assert(err, NotNil)
+}
+
+func (s *PublishedStorageSuite) TestAsyncRemoveBatchReportsTrashCreateError(c *C) {
+	oldAsyncRemove, hadAsyncRemove := os.LookupEnv("APTLY_ASYNC_REMOVE")
+	c.Assert(os.Unsetenv("APTLY_ASYNC_REMOVE"), IsNil)
+	defer func() {
+		if hadAsyncRemove {
+			_ = os.Setenv("APTLY_ASYNC_REMOVE", oldAsyncRemove)
+		} else {
+			_ = os.Unsetenv("APTLY_ASYNC_REMOVE")
+		}
+	}()
+
+	root := filepath.Join(c.MkDir(), "public")
+	storage := NewPublishedStorage(root, "", "")
+	c.Assert(storage.MkDir("ppa/dists/squeeze/"), IsNil)
+	c.Assert(storage.PutFile("ppa/dists/squeeze/Release", "/dev/null"), IsNil)
+
+	c.Assert(os.WriteFile(filepath.Join(filepath.Dir(root), ".aptly-trash"), []byte("x"), 0644), IsNil)
+	batch := storage.BeginAsyncRemoveBatch().(*asyncRemoveBatchPublishedStorage)
+	err := batch.RemoveDirs("ppa/dists/", nil)
+	c.Assert(err, NotNil)
+}
+
+func (s *PublishedStorageSuite) TestTrashNameDefaultsEmptyPath(c *C) {
+	c.Check(trashName("."), Equals, "removed")
+	c.Check(trashName("/."), Equals, "removed")
+	c.Check(trashName("/ppa/dists/"), Equals, "ppa_dists")
+}
+
+func (s *PublishedStorageSuite) TestRemoveAllFastFallsBackWhenRmIsMissing(c *C) {
+	path := filepath.Join(c.MkDir(), "remove-me")
+	c.Assert(os.MkdirAll(path, 0777), IsNil)
+	c.Assert(os.WriteFile(filepath.Join(path, "Release"), []byte("x"), 0644), IsNil)
+
+	oldPath := os.Getenv("PATH")
+	c.Assert(os.Setenv("PATH", ""), IsNil)
+	defer func() { _ = os.Setenv("PATH", oldPath) }()
+
+	c.Assert(removeAllFast(path), IsNil)
+	_, err := os.Stat(path)
+	c.Check(os.IsNotExist(err), Equals, true)
+}
+
+func (s *PublishedStorageSuite) TestRemoveAllFastReportsRmStartError(c *C) {
+	binDir := c.MkDir()
+	c.Assert(os.WriteFile(filepath.Join(binDir, "rm"), []byte("not a script\n"), 0755), IsNil)
+
+	oldPath := os.Getenv("PATH")
+	c.Assert(os.Setenv("PATH", binDir), IsNil)
+	defer func() { _ = os.Setenv("PATH", oldPath) }()
+
+	err := removeAllFast(filepath.Join(c.MkDir(), "remove-me"))
+	c.Assert(err, ErrorMatches, "rm -rf failed: .*")
+}
+
+func (s *PublishedStorageSuite) TestRemoveAllFastAsyncFallsBackWhenRmIsMissing(c *C) {
+	path := filepath.Join(c.MkDir(), "remove-me")
+	c.Assert(os.MkdirAll(path, 0777), IsNil)
+	c.Assert(os.WriteFile(filepath.Join(path, "Release"), []byte("x"), 0644), IsNil)
+
+	oldPath := os.Getenv("PATH")
+	c.Assert(os.Setenv("PATH", ""), IsNil)
+	defer func() { _ = os.Setenv("PATH", oldPath) }()
+
+	c.Assert(removeAllFastAsync(path), IsNil)
+	_, err := os.Stat(path)
+	c.Check(os.IsNotExist(err), Equals, true)
+}
+
+func (s *PublishedStorageSuite) TestRemoveAllFastAsyncReportsRmStartError(c *C) {
+	binDir := c.MkDir()
+	c.Assert(os.WriteFile(filepath.Join(binDir, "rm"), []byte("not a script\n"), 0755), IsNil)
+
+	oldPath := os.Getenv("PATH")
+	c.Assert(os.Setenv("PATH", binDir), IsNil)
+	defer func() { _ = os.Setenv("PATH", oldPath) }()
+
+	err := removeAllFastAsync(filepath.Join(c.MkDir(), "remove-me"))
+	c.Assert(err, ErrorMatches, "unable to start async rm -rf: .*")
 }
 
 func (s *PublishedStorageSuite) TestRemove(c *C) {
@@ -712,4 +1003,50 @@ func (s *DiskFullNoRootSuite) TestLinkFromPoolHardlinkReturnsErrorIfStatFailsWhe
 
 	err := storage.LinkFromPool("", "pool/main/p/pkg", "x.deb", pool, "x", utils.ChecksumInfo{MD5: "x"}, false)
 	c.Assert(err, NotNil)
+}
+
+func (s *DiskFullNoRootSuite) TestLinkFromPoolHardlinkTreatsConcurrentExistingLinkAsSuccess(c *C) {
+	storage := NewPublishedStorage(c.MkDir(), "hardlink", "")
+	source := filepath.Join(s.root, "source.deb")
+	c.Assert(os.WriteFile(source, []byte("x"), 0644), IsNil)
+
+	pool := &fakeLocalPool{
+		statFn: func(path string) (os.FileInfo, error) {
+			c.Check(path, Equals, "x.deb")
+			return os.Stat(source)
+		},
+		linkFn: func(path, dstPath string) error {
+			c.Check(path, Equals, "x.deb")
+			if err := os.Link(source, dstPath); err != nil {
+				return err
+			}
+			return os.ErrExist
+		},
+	}
+
+	err := storage.LinkFromPool("", "pool/main/p/pkg", "x.deb", pool, "x.deb", utils.ChecksumInfo{}, false)
+	c.Assert(err, IsNil)
+}
+
+func (s *DiskFullNoRootSuite) TestLinkFromPoolSymlinkTreatsConcurrentExistingLinkAsSuccess(c *C) {
+	storage := NewPublishedStorage(c.MkDir(), "symlink", "")
+	source := filepath.Join(s.root, "source.deb")
+	c.Assert(os.WriteFile(source, []byte("x"), 0644), IsNil)
+
+	pool := &fakeLocalPool{
+		fullPath: func(path string) string {
+			c.Check(path, Equals, "x.deb")
+			return source
+		},
+		symlinkFn: func(path, dstPath string) error {
+			c.Check(path, Equals, "x.deb")
+			if err := os.Symlink(source, dstPath); err != nil {
+				return err
+			}
+			return os.ErrExist
+		},
+	}
+
+	err := storage.LinkFromPool("", "pool/main/p/pkg", "x.deb", pool, "x.deb", utils.ChecksumInfo{}, false)
+	c.Assert(err, IsNil)
 }
