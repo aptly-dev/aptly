@@ -2,8 +2,12 @@
 name: CI
 
 on:
-  pull_request:
   push:
+    branches:
+      - '**'
+    tags:
+      - 'v*'
+  pull_request:
 
 defaults:
   run:
@@ -15,6 +19,8 @@ env:
 jobs:
   unit-test:
     name: "Unit Tests"
+    # branches of this repo are tested by the push event, pull_request only runs for forks
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-22.04
     continue-on-error: false
     timeout-minutes: 30
@@ -39,6 +45,8 @@ jobs:
 
   test:
     name: "System Test"
+    # branches of this repo are tested by the push event, pull_request only runs for forks
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-22.04
     continue-on-error: false
     timeout-minutes: 30

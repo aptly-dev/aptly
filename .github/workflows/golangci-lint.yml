@@ -1,6 +1,8 @@
 name: golangci-lint
 on:
   push:
+    branches:
+      - '**'
   pull_request:
 
 permissions:
@@ -11,6 +13,8 @@ permissions:
 jobs:
   golangci:
     name: lint
+    # branches of this repo are tested by the push event, pull_request only runs for forks
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
