@@ -54,6 +54,7 @@ type ConfigStructure struct { // nolint: maligned
 	DownloadLimit          int64  `json:"downloadSpeedLimit"            yaml:"download_limit"`
 	DownloadRetries        int    `json:"downloadRetries"               yaml:"download_retries"`
 	DownloadSourcePackages bool   `json:"downloadSourcePackages"        yaml:"download_sourcepackages"`
+	MirrorCredentialsFile  string `json:"mirrorCredentialsFile"         yaml:"mirror_credentials_file"`
 
 	// Signing
 	GpgProvider      string   `json:"gpgProvider"                   yaml:"gpg_provider"`

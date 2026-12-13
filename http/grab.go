@@ -21,10 +21,11 @@ import (
 )
 
 type GrabDownloader struct {
-	client    *grab.Client
-	progress  aptly.Progress
-	maxTries  int
-	downLimit int64
+	client     *grab.Client
+	httpClient *http.Client
+	progress   aptly.Progress
+	maxTries   int
+	downLimit  int64
 }
 
 // Check interface
@@ -32,14 +33,21 @@ var (
 	_ aptly.Downloader = (*GrabDownloader)(nil)
 )
 
-// NewGrabDownloader creates new expected downloader
-func NewGrabDownloader(downLimit int64, maxTries int, progress aptly.Progress) *GrabDownloader {
+// NewGrabDownloader creates new expected downloader.
+// If credentials is non-nil, auth headers are added for mirrors matching
+// configured credential prefixes.
+func NewGrabDownloader(downLimit int64, maxTries int, progress aptly.Progress, credentials *CredentialStore) *GrabDownloader {
+	httpClient := &http.Client{
+		Transport: credentials.wrap(&http.Transport{Proxy: http.ProxyFromEnvironment}),
+	}
 	client := grab.NewClient()
+	client.HTTPClient = httpClient
 	return &GrabDownloader{
-		client:    client,
-		progress:  progress,
-		maxTries:  maxTries,
-		downLimit: downLimit,
+		client:     client,
+		httpClient: httpClient,
+		progress:   progress,
+		maxTries:   maxTries,
+		downLimit:  downLimit,
 	}
 }
 
@@ -63,11 +71,11 @@ func (d *GrabDownloader) DownloadWithChecksum(ctx context.Context, url string, d
 			// no tries left, do not wait for nothing
 			break
 		}
-		d.log("Error (retrying, %d tries left): %s while fetching %s\n", maxTries, err, url)
+		d.log("Error (retrying, %d tries left): %s while fetching %s\n", maxTries, err, RedactURL(url))
 		time.Sleep(delay)
 	}
 	if err != nil {
-		d.log("Download Error: %s while fetching %s\n", err, url)
+		d.log("Download Error: %s while fetching %s\n", err, RedactURL(url))
 	}
 	return err
 }
@@ -114,7 +122,7 @@ func (d *GrabDownloader) maybeSetupChecksum(req *grab.Request, expected *utils.C
 }
 
 func (d *GrabDownloader) download(_ context.Context, url string, destination string, expected *utils.ChecksumInfo, ignoreMismatch bool) error {
-	d.log("Downloading: %s\n", url)
+	d.log("Downloading: %s\n", RedactURL(url))
 
 	req, err := grab.NewRequest(destination, url)
 	if err != nil {
@@ -146,7 +154,7 @@ func (d *GrabDownloader) download(_ context.Context, url string, destination str
 	// 	}
 	err = resp.Err()
 	if err != nil && err == grab.ErrBadChecksum && ignoreMismatch {
-		fmt.Printf("Ignoring checksum mismatch for %s\n", url)
+		fmt.Printf("Ignoring checksum mismatch for %s\n", RedactURL(url))
 		return nil
 	}
 	return err
@@ -157,7 +165,7 @@ func (d *GrabDownloader) GetProgress() aptly.Progress {
 }
 
 func (d *GrabDownloader) GetLength(_ context.Context, url string) (int64, error) {
-	resp, err := http.Head(url)
+	resp, err := d.httpClient.Head(url)
 	if err != nil {
 		return -1, err
 	}

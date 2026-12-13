@@ -36,7 +36,7 @@ type downloaderImpl struct {
 
 // NewDownloader creates new instance of Downloader which specified number
 // of threads and download limit in bytes/sec
-func NewDownloader(downLimit int64, maxTries int, progress aptly.Progress) aptly.Downloader {
+func NewDownloader(downLimit int64, maxTries int, progress aptly.Progress, credentials *CredentialStore) aptly.Downloader {
 	transport := http.Transport{}
 	transport.Proxy = http.DefaultTransport.(*http.Transport).Proxy
 	transport.ResponseHeaderTimeout = 30 * time.Second
@@ -52,7 +52,7 @@ func NewDownloader(downLimit int64, maxTries int, progress aptly.Progress) aptly
 		maxTries:  maxTries,
 		aggWriter: io.Writer(progress),
 		client: &http.Client{
-			Transport: &transport,
+			Transport: credentials.wrap(&transport),
 		},
 	}
 
@@ -70,7 +70,7 @@ func NewDownloader(downLimit int64, maxTries int, progress aptly.Progress) aptly
 
 func (downloader *downloaderImpl) checkRedirect(req *http.Request, _ []*http.Request) error {
 	if downloader.progress != nil {
-		downloader.progress.Printf("Following redirect to %s...\n", req.URL)
+		downloader.progress.Printf("Following redirect to %s...\n", RedactURLPtr(req.URL))
 	}
 
 	return nil
@@ -189,7 +189,7 @@ func (downloader *downloaderImpl) DownloadWithChecksum(ctx context.Context, url 
 	expected *utils.ChecksumInfo, ignoreMismatch bool) error {
 
 	if downloader.progress != nil {
-		downloader.progress.Printf("Downloading: %s\n", url)
+		downloader.progress.Printf("Downloading: %s\n", RedactURL(url))
 		defer downloader.progress.Flush()
 	}
 	req, err := downloader.newRequest(ctx, "GET", url)

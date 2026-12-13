@@ -118,6 +118,7 @@ func (s *ConfigSuite) TestSaveConfig(c *C) {
   "downloadSpeedLimit": 0,
   "downloadRetries": 0,
   "downloadSourcePackages": false,
+  "mirrorCredentialsFile": "",
   "gpgProvider": "gpg",
   "gpgDisableSign": false,
   "gpgDisableVerify": false,
@@ -317,6 +318,7 @@ func (s *ConfigSuite) TestSaveYAML2Config(c *C) {
     "download_limit: 0\n"+
     "download_retries: 0\n"+
     "download_sourcepackages: false\n"+
+    "mirror_credentials_file: \"\"\n"+
     "gpg_provider: \"\"\n"+
     "gpg_disable_sign: false\n"+
     "gpg_disable_verify: false\n"+
@@ -379,6 +381,7 @@ download_concurrency: 40
 download_limit: 100
 download_retries: 10
 download_sourcepackages: true
+mirror_credentials_file: ""
 gpg_provider: gpg
 gpg_disable_sign: true
 gpg_disable_verify: true
