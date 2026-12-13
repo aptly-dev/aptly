@@ -57,7 +57,7 @@ type ConfigStructure struct {
 	DownloadRetries        int      `json:"downloadRetries"               yaml:"download_retries"`
 	UploadRetries          int      `json:"uploadRetries"                 yaml:"upload_retries"`
 	DownloadSourcePackages bool     `json:"downloadSourcePackages"        yaml:"download_sourcepackages"`
-	JFrogRemoteAuthHosts   []string `json:"jfrogRemoteAuthHosts"        yaml:"jfrog_remote_auth_hosts"`
+	MirrorCredentialsFile  string   `json:"mirrorCredentialsFile"         yaml:"mirror_credentials_file"`
 
 	// Signing
 	GpgProvider      string   `json:"gpgProvider"                   yaml:"gpg_provider"`

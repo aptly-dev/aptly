@@ -21,10 +21,11 @@ import (
 )
 
 type GrabDownloader struct {
-	client    *grab.Client
-	progress  aptly.Progress
-	maxTries  int
-	downLimit int64
+	client     *grab.Client
+	httpClient *http.Client
+	progress   aptly.Progress
+	maxTries   int
+	downLimit  int64
 }
 
 // Check interface
@@ -32,19 +33,25 @@ var (
 	_ aptly.Downloader = (*GrabDownloader)(nil)
 )
 
-// NewGrabDownloader creates new expected downloader
-func NewGrabDownloader(downLimit int64, maxTries int, progress aptly.Progress) *GrabDownloader {
-	client := grab.NewClient()
+// NewGrabDownloader creates new expected downloader.
+// If credentials is non-nil, auth headers are added for mirrors matching
+// configured credential prefixes.
+func NewGrabDownloader(downLimit int64, maxTries int, progress aptly.Progress, credentials *CredentialStore) *GrabDownloader {
+	transport := &http.Transport{Proxy: http.ProxyFromEnvironment}
 	if forceConnectEnabled() {
-		transport := http.DefaultTransport.(*http.Transport).Clone()
 		useForceConnect(transport)
-		client.HTTPClient = &http.Client{Transport: transport}
 	}
+	httpClient := &http.Client{
+		Transport: credentials.wrap(transport),
+	}
+	client := grab.NewClient()
+	client.HTTPClient = httpClient
 	return &GrabDownloader{
-		client:    client,
-		progress:  progress,
-		maxTries:  maxTries,
-		downLimit: downLimit,
+		client:     client,
+		httpClient: httpClient,
+		progress:   progress,
+		maxTries:   maxTries,
+		downLimit:  downLimit,
 	}
 }
 
@@ -162,7 +169,7 @@ func (d *GrabDownloader) GetProgress() aptly.Progress {
 }
 
 func (d *GrabDownloader) GetLength(_ context.Context, url string) (int64, error) {
-	resp, err := http.Head(url)
+	resp, err := d.httpClient.Head(url)
 	if err != nil {
 		return -1, err
 	}

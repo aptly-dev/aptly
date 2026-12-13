@@ -57,6 +57,8 @@ type AptlyContext struct {
 	fileCPUProfile *os.File
 	fileMemProfile *os.File
 	fileMemStats   *os.File
+	// Credential store for mirror authentication
+	credentialStore *http.CredentialStore
 }
 
 // Check interface
@@ -257,18 +259,41 @@ func (context *AptlyContext) newDownloader(progress aptly.Progress) aptly.Downlo
 		downloader = downloaderFlag.Value.String()
 	}
 
-	if downloader == "grab" {
-		return http.NewGrabDownloader(downloadLimit*1024, maxTries, progress)
+	credentials, err := context.loadCredentialStore()
+	if err != nil {
+		Fatal(err)
 	}
-	return http.NewDownloaderWithJfrogAuth(
-		downloadLimit*1024,
-		maxTries,
-		progress,
-		context.config().JFrogRemoteAuthHosts,
-		os.Getenv("JFROG_USERNAME"),
-		os.Getenv("JFROG_PASSWORD"),
-		os.Getenv("JFROG_ACCESSTOKEN"),
-	)
+
+	if downloader == "grab" {
+		return http.NewGrabDownloader(downloadLimit*1024, maxTries, progress, credentials)
+	}
+	return http.NewDownloader(downloadLimit*1024, maxTries, progress, credentials)
+}
+
+// MirrorCredentials loads the mirror credentials file set in the config.
+// It is called on start of the API server, so a broken file stops the start
+// instead of failing later in a task.
+func (context *AptlyContext) MirrorCredentials() (*http.CredentialStore, error) {
+	context.Lock()
+	defer context.Unlock()
+
+	return context.loadCredentialStore()
+}
+
+// loadCredentialStore loads the credential store from config once, nil means no credentials configured.
+func (context *AptlyContext) loadCredentialStore() (*http.CredentialStore, error) {
+	credsFile := context.config().MirrorCredentialsFile
+	if context.credentialStore != nil || credsFile == "" {
+		return context.credentialStore, nil
+	}
+
+	store, err := http.NewCredentialStore(credsFile)
+	if err != nil {
+		return nil, fmt.Errorf("unable to load mirror credentials: %s", err)
+	}
+
+	context.credentialStore = store
+	return store, nil
 }
 
 // Downloader returns instance of current downloader

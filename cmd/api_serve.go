@@ -249,6 +249,11 @@ func aptlyAPIServe(cmd *commander.Command, args []string) error {
 		return err
 	}
 
+	// fail on start if the mirror credentials can not be loaded, not later in a task
+	if _, err = context.MirrorCredentials(); err != nil {
+		return err
+	}
+
 	metricsListen := context.Flags().Lookup("metrics-listen").Value.String()
 	if err = validateMetricsListener(metricsListen, context.Config().EnableMetricsEndpoint); err != nil {
 		return err

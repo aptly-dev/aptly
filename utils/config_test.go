@@ -211,7 +211,7 @@ func (s *ConfigSuite) TestSaveConfig(c *C) {
   "downloadRetries": 2,
   "uploadRetries": 5,
   "downloadSourcePackages": false,
-  "jfrogRemoteAuthHosts": null,
+  "mirrorCredentialsFile": "",
   "gpgProvider": "gpg",
   "gpgDisableSign": false,
   "gpgDisableVerify": false,
@@ -450,7 +450,7 @@ func (s *ConfigSuite) TestSaveYAML2Config(c *C) {
 		"download_retries: 0\n"+
 		"upload_retries: 0\n"+
 		"download_sourcepackages: false\n"+
-		"jfrog_remote_auth_hosts: []\n"+
+		"mirror_credentials_file: \"\"\n"+
 		"gpg_provider: \"\"\n"+
 		"gpg_disable_sign: false\n"+
 		"gpg_disable_verify: false\n"+
@@ -539,7 +539,7 @@ download_limit: 100
 download_retries: 2
 upload_retries: 5
 download_sourcepackages: true
-jfrog_remote_auth_hosts: []
+mirror_credentials_file: ""
 gpg_provider: gpg
 gpg_disable_sign: true
 gpg_disable_verify: true

@@ -100,7 +100,7 @@ func (s *ProxySuite) TearDownTest(c *C) {
 }
 
 func (s *ProxySuite) downloaders() []aptly.Downloader {
-	return []aptly.Downloader{NewDownloader(0, 1, nil), NewGrabDownloader(0, 1, nil)}
+	return []aptly.Downloader{NewDownloader(0, 1, nil, nil), NewGrabDownloader(0, 1, nil, nil)}
 }
 
 func (s *ProxySuite) TestForceConnect(c *C) {
