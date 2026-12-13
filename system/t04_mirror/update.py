@@ -580,3 +580,19 @@ class UpdateMirror33Test(BaseTest):
         "downloadRetries": 0,
     }
     runCmd = "aptly mirror update --ignore-signatures sha512-only"
+
+
+class UpdateMirror34Test(BaseTest):
+    """
+    update mirrors: dry run prints download queue, mirror is not updated
+    """
+    sortOutput = True
+    fixtureCmds = [
+        "aptly -architectures=i386,amd64 mirror create --ignore-signatures varnish http://repo.aptly.info/system-tests/packagecloud.io/varnishcache/varnish30/debian/ wheezy main",
+    ]
+    runCmd = "aptly mirror update --ignore-signatures -dry-run varnish"
+    outputMatchPrepare = filterOutRedirects
+
+    def check(self):
+        self.check_output()
+        self.check_cmd_output("aptly mirror show varnish", "mirror_show")

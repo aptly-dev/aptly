@@ -416,3 +416,59 @@ class MirrorsAPITestUpdateMaxVersions(APITest):
         versions = versions_per_package()
         self.check_equal(versions[("Pamd64", "varnish")], ["3.0.7-1~wheezy"])
         self.check_equal(max(len(v) for v in versions.values()), 1)
+
+
+class MirrorsAPITestADryRunUpdate(APITest):
+    """
+    PUT /api/mirrors/:name with DryRun
+
+    The API tests share one pool and run in name order. The name makes this test
+    run before the other mirror tests download the same packages, so the dry run
+    finds files to download.
+    """
+    def check(self):
+        mirror_name = self.random_name()
+        mirror_desc = {'Name': mirror_name,
+                       'ArchiveURL': 'http://repo.aptly.info/system-tests/packagecloud.io/varnishcache/varnish30/debian/',
+                       'Distribution': 'wheezy',
+                       'Architectures': ["amd64"],
+                       'Components': ['main'],
+                       'IgnoreSignatures': True}
+
+        resp = self.post("/api/mirrors", json=mirror_desc)
+        self.check_equal(resp.status_code, 201)
+
+        resp = self.put("/api/mirrors/" + mirror_name, json={'IgnoreSignatures': True, 'DryRun': True})
+        self.check_equal(resp.status_code, 200)
+        stats = resp.json()
+        # the test mirror has 30 amd64 and all packages, each with its own file
+        self.check_equal(stats, {'TotalNumberOfPackages': 30,
+                                 'TotalDownloadSize': 11734532,
+                                 'RemainingNumberOfPackages': 30,
+                                 'RemainingDownloadSize': 11734532})
+
+        resp = self.put_task("/api/mirrors/" + mirror_name, json={'IgnoreSignatures': True, 'DryRun': True})
+        self.check_task(resp)
+        _id = resp.json()['ID']
+        self.check_equal(self.get("/api/tasks/" + str(_id) + "/detail").json(), stats)
+        self.check_equal(self.get("/api/tasks/" + str(_id) + "/return_value").json()['Value'], stats)
+
+        resp = self.get("/api/mirrors/" + mirror_name + "/packages")
+        self.check_equal(resp.status_code, 404)
+        self.check_in("hasn't been downloaded yet", resp.json()['error'])
+
+        resp = self.put_task("/api/mirrors/" + mirror_name, json={'IgnoreSignatures': True})
+        self.check_task(resp)
+        detail = self.get("/api/tasks/" + str(resp.json()['ID']) + "/detail").json()
+        self.check_equal(detail, {'TotalNumberOfPackages': 30,
+                                  'TotalDownloadSize': 11734532,
+                                  'RemainingNumberOfPackages': 0,
+                                  'RemainingDownloadSize': 0})
+
+        # all files are in the pool now, nothing left to download
+        resp = self.put("/api/mirrors/" + mirror_name, json={'IgnoreSignatures': True, 'DryRun': True})
+        self.check_equal(resp.status_code, 200)
+        self.check_equal(resp.json(), {'TotalNumberOfPackages': 0,
+                                       'TotalDownloadSize': 0,
+                                       'RemainingNumberOfPackages': 0,
+                                       'RemainingDownloadSize': 0})
