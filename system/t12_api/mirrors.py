@@ -416,3 +416,36 @@ class MirrorsAPITestUpdateMaxVersions(APITest):
         versions = versions_per_package()
         self.check_equal(versions[("Pamd64", "varnish")], ["3.0.7-1~wheezy"])
         self.check_equal(max(len(v) for v in versions.values()), 1)
+
+
+class MirrorsAPITestUpdateSHA512Only(APITest):
+    """
+    PUT /api/mirrors/:name twice: packages indexed by SHA512 only are not downloaded again
+    """
+    def check(self):
+        mirror_name = self.random_name()
+        mirror_desc = {'Name': mirror_name,
+                       'ArchiveURL': 'http://repo.aptly.info/system-tests/test_release_sha512',
+                       'Distribution': 'hardy',
+                       'Components': ['main'],
+                       'IgnoreSignatures': True}
+
+        resp = self.post("/api/mirrors", json=mirror_desc)
+        self.check_equal(resp.status_code, 201)
+
+        resp = self.put_task("/api/mirrors/" + mirror_name, json={'IgnoreSignatures': True})
+        self.check_task(resp)
+        detail = self.get("/api/tasks/" + str(resp.json()['ID']) + "/detail").json()
+        self.check_equal(detail, {'TotalNumberOfPackages': 1,
+                                  'TotalDownloadSize': 30,
+                                  'RemainingNumberOfPackages': 0,
+                                  'RemainingDownloadSize': 0})
+
+        # the file is in the pool, it is found again and not downloaded
+        resp = self.put_task("/api/mirrors/" + mirror_name, json={'IgnoreSignatures': True})
+        self.check_task(resp)
+        detail = self.get("/api/tasks/" + str(resp.json()['ID']) + "/detail").json()
+        self.check_equal(detail, {'TotalNumberOfPackages': 0,
+                                  'TotalDownloadSize': 0,
+                                  'RemainingNumberOfPackages': 0,
+                                  'RemainingDownloadSize': 0})

@@ -602,6 +602,12 @@ func apiMirrorsUpdate(c *gin.Context) {
 			return &task.ProcessReturnValue{Code: http.StatusInternalServerError, Value: nil}, fmt.Errorf("unable to update: %s", err)
 		}
 
+		// load the current package refs, needed by SkipExistingPackages and for SHA512-only files
+		err = taskCollection.LoadComplete(remote, taskRefListCollection)
+		if err != nil {
+			return &task.ProcessReturnValue{Code: http.StatusInternalServerError, Value: nil}, fmt.Errorf("unable to update: %s", err)
+		}
+
 		// Fresh rename check inside lock (if renaming)
 		if b.Name != remote.Name {
 			_, err := taskCollection.ByName(b.Name)
