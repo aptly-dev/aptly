@@ -130,6 +130,7 @@ func (list *List) DeleteTaskByID(ID int) (Task, error) {
 		if task.ID == ID {
 			if task.State == SUCCEEDED || task.State == FAILED {
 				list.tasks = append(tasks[:i], tasks[i+1:]...)
+				delete(list.wgTasks, ID)
 				return *task, nil
 			}
 
@@ -240,6 +241,8 @@ func (list *List) Clear() {
 	for _, task := range list.tasks {
 		if task.State == IDLE || task.State == RUNNING {
 			tasks = append(tasks, task)
+		} else {
+			delete(list.wgTasks, task.ID)
 		}
 	}
 	list.tasks = tasks
