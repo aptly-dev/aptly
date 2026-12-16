@@ -13,6 +13,7 @@ import (
 	"github.com/aptly-dev/aptly/pgp"
 	"github.com/aptly-dev/aptly/query"
 	"github.com/aptly-dev/aptly/task"
+	"github.com/aptly-dev/aptly/utils"
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
 )
@@ -524,17 +525,22 @@ type mirrorUpdateParams struct {
 	LatestOnly bool `             json:"LatestOnly"`
 	// Download only the N most recent versions per package/architecture, 0 means all versions
 	MaxVersions int `             json:"MaxVersions"            example:"5"`
+	// Set "true" to only calculate the download queue (number of packages and size) without downloading or updating the mirror.
+	// The stats are returned in the response, or with `_async` in `/api/tasks/{id}/detail`
+	DryRun bool `                 json:"DryRun"`
 }
 
 // @Summary Update Mirror
 // @Description **Update Mirror and download packages**
+// @Description
+// @Description With `DryRun` the download queue is calculated and returned (`TotalDownloadSize`, `TotalNumberOfPackages`), nothing is downloaded and the mirror is not modified. With `_async` the stats are available in `/api/tasks/{id}/detail`.
 // @Tags Mirrors
 // @Param name path string true "mirror name to update"
 // @Consume json
 // @Param request body mirrorUpdateParams true "Parameters"
 // @Param _async query bool false "Run in background and return task object"
 // @Produce json
-// @Success 200 {object} task.ProcessReturnValue "Mirror was updated successfully"
+// @Success 200 {object} task.ProcessReturnValue "Mirror was updated successfully, or download queue stats with `DryRun`"
 // @Success 202 {object} task.Task "Mirror is being updated"
 // @Failure 400 {object} Error "Unable to determine list of architectures"
 // @Failure 404 {object} Error "Mirror not found"
@@ -629,7 +635,7 @@ func apiMirrorsUpdate(c *gin.Context) {
 			return &task.ProcessReturnValue{Code: http.StatusInternalServerError, Value: nil}, fmt.Errorf("unable to update: %s", err)
 		}
 
-		if remote.DownloadAppStream && !remote.IsFlat() {
+		if remote.DownloadAppStream && !remote.IsFlat() && !b.DryRun {
 			err = remote.DownloadAppStreamFiles(out, downloader,
 				context.PackagePool(), taskCollectionFactory.ChecksumCollection(nil), b.IgnoreChecksums)
 			if err != nil {
@@ -664,6 +670,23 @@ func apiMirrorsUpdate(c *gin.Context) {
 			return &task.ProcessReturnValue{Code: http.StatusInternalServerError, Value: nil}, fmt.Errorf("unable to update: %s", err)
 		}
 
+		count := len(queue)
+		taskDetail := struct {
+			TotalDownloadSize         int64
+			RemainingDownloadSize     int64
+			TotalNumberOfPackages     int
+			RemainingNumberOfPackages int
+		}{
+			downloadSize, downloadSize, count, count,
+		}
+		detail.Store(taskDetail)
+
+		if b.DryRun {
+			out.Printf("Download queue: %d items (%s)\n", count, utils.HumanBytes(downloadSize))
+			log.Info().Msgf("%s: Dry run, mirror has not been updated", b.Name)
+			return &task.ProcessReturnValue{Code: http.StatusOK, Value: taskDetail}, nil
+		}
+
 		defer func() {
 			// on any interruption, unlock the mirror
 			e := context.ReOpenDatabase()
@@ -680,17 +703,6 @@ func apiMirrorsUpdate(c *gin.Context) {
 		}
 
 		context.GoContextHandleSignals()
-
-		count := len(queue)
-		taskDetail := struct {
-			TotalDownloadSize         int64
-			RemainingDownloadSize     int64
-			TotalNumberOfPackages     int
-			RemainingNumberOfPackages int
-		}{
-			downloadSize, downloadSize, count, count,
-		}
-		detail.Store(taskDetail)
 
 		downloadQueue := make(chan int)
 		taskFinished := make(chan *deb.PackageDownloadTask)

@@ -55,6 +55,7 @@ func aptlyMirrorUpdate(cmd *commander.Command, args []string) error {
 		ignoreSignatures = context.Flags().Lookup("ignore-signatures").Value.Get().(bool)
 	}
 	ignoreChecksums := context.Flags().Lookup("ignore-checksums").Value.Get().(bool)
+	dryRun := context.Flags().Lookup("dry-run").Value.Get().(bool)
 
 	verifier, err := getVerifier(context.Flags())
 	if err != nil {
@@ -72,7 +73,7 @@ func aptlyMirrorUpdate(cmd *commander.Command, args []string) error {
 		return fmt.Errorf("unable to update: %s", err)
 	}
 
-	if repo.DownloadAppStream && !repo.IsFlat() {
+	if repo.DownloadAppStream && !repo.IsFlat() && !dryRun {
 		context.Progress().Printf("Downloading AppStream metadata...\n")
 		err = repo.DownloadAppStreamFiles(context.Progress(), context.Downloader(),
 			context.PackagePool(), collectionFactory.ChecksumCollection(nil), ignoreChecksums)
@@ -126,6 +127,13 @@ func aptlyMirrorUpdate(cmd *commander.Command, args []string) error {
 		return fmt.Errorf("unable to update: %s", err)
 	}
 
+	context.Progress().Printf("Download queue: %d items (%s)\n", len(queue), utils.HumanBytes(downloadSize))
+
+	if dryRun {
+		context.Progress().Printf("\nDry run, mirror `%s` has not been updated.\n", repo.Name)
+		return nil
+	}
+
 	defer func() {
 		// on any interruption, unlock the mirror
 		err = context.ReOpenDatabase()
@@ -147,9 +155,6 @@ func aptlyMirrorUpdate(cmd *commander.Command, args []string) error {
 	}
 
 	context.GoContextHandleSignals()
-
-	count := len(queue)
-	context.Progress().Printf("Download queue: %d items (%s)\n", count, utils.HumanBytes(downloadSize))
 
 	// Download from the queue
 	context.Progress().InitBar(downloadSize, true, aptly.BarMirrorUpdateDownloadPackages)
@@ -314,10 +319,15 @@ run multiple times to get updated repository contents. If interrupted, command c
 Example:
 
   $ aptly mirror update wheezy-main
+
+With -dry-run the package indexes are downloaded and the download queue is calculated
+and printed (number of files and size), but no package files are downloaded and the
+mirror is not modified.
 `,
 		Flag: *flag.NewFlagSet("aptly-mirror-update", flag.ExitOnError),
 	}
 
+	cmd.Flag.Bool("dry-run", false, "only calculate and print the download queue (number of files and size), do not download or update the mirror")
 	cmd.Flag.Bool("force", false, "force update mirror even if it is locked by another process")
 	cmd.Flag.Bool("ignore-checksums", false, "ignore checksum mismatches while downloading package files and metadata")
 	cmd.Flag.Bool("ignore-signatures", false, "disable verification of Release file signatures")

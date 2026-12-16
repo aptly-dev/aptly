@@ -789,6 +789,9 @@ Example:
 $ aptly mirror update wheezy\-main
 .
 .P
+With \-dry\-run the package indexes are downloaded and the download queue is calculated and printed (number of files and size), but no package files are downloaded and the mirror is not modified\.
+.
+.P
 Options:
 .
 .TP
@@ -798,6 +801,10 @@ limit download speed (kbytes/sec)
 .TP
 \-\fBdownloader\fR=default
 downloader to use (e\.g\. grab)
+.
+.TP
+\-\fBdry\-run\fR
+only calculate and print the download queue (number of files and size), do not download or update the mirror
 .
 .TP
 \-\fBforce\fR
