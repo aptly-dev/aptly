@@ -57,6 +57,8 @@ type AptlyContext struct {
 	fileCPUProfile *os.File
 	fileMemProfile *os.File
 	fileMemStats   *os.File
+	// Credential store for mirror authentication
+	credentialStore *http.CredentialStore
 }
 
 // Check interface
@@ -255,9 +257,31 @@ func (context *AptlyContext) newDownloader(progress aptly.Progress) aptly.Downlo
 	}
 
 	if downloader == "grab" {
-		return http.NewGrabDownloader(downloadLimit*1024, maxTries, progress)
+		return http.NewGrabDownloader(downloadLimit*1024, maxTries, progress, context.ensureCredentialStore())
 	}
-	return http.NewDownloader(downloadLimit*1024, maxTries, progress)
+	return http.NewDownloader(downloadLimit*1024, maxTries, progress, context.ensureCredentialStore())
+}
+
+// ensureCredentialStore loads the credential store from config if not already loaded.
+func (context *AptlyContext) ensureCredentialStore() *http.CredentialStore {
+	if context.credentialStore != nil {
+		return context.credentialStore
+	}
+
+	credsFile := context.config().MirrorCredentialsFile
+	if credsFile == "" {
+		return nil
+	}
+
+	store, err := http.NewCredentialStore(credsFile)
+	if err != nil {
+		// Log error but don't fail - credentials are optional
+		fmt.Fprintf(os.Stderr, "WARNING: failed to load mirror credentials from %s: %v\n", credsFile, err)
+		return nil
+	}
+
+	context.credentialStore = store
+	return store
 }
 
 // Downloader returns instance of current downloader
