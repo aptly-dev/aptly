@@ -50,7 +50,7 @@ func (list *List) consumer() {
 			list.Unlock()
 
 			go func() {
-				retValue, err := task.process(aptly.Progress(task.output), task.detail)
+				retValue, err := runProcess(task)
 
 				// Update task completion state and cleanup with list lock held
 				list.Lock()
@@ -97,6 +97,19 @@ func (list *List) consumer() {
 			return
 		}
 	}
+}
+
+// runProcess runs the task process and turns a panic into a task error,
+// so a panicking task fails instead of crashing the whole process
+func runProcess(task *Task) (retValue *ProcessReturnValue, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			retValue = nil
+			err = fmt.Errorf("task panicked: %v", r)
+		}
+	}()
+
+	return task.process(aptly.Progress(task.output), task.detail)
 }
 
 // Stop signals the consumer to stop processing tasks and waits for it to finish
