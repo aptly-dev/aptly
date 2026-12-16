@@ -50,7 +50,7 @@ func (list *List) consumer() {
 			list.Unlock()
 
 			go func() {
-				retValue, err := task.process(aptly.Progress(task.output), task.detail)
+				retValue, err := runProcess(task)
 
 				// Update task completion state and cleanup with list lock held
 				list.Lock()
@@ -99,6 +99,19 @@ func (list *List) consumer() {
 	}
 }
 
+// runProcess runs the task process and turns a panic into a task error,
+// so a panicking task fails instead of crashing the whole process
+func runProcess(task *Task) (retValue *ProcessReturnValue, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			retValue = nil
+			err = fmt.Errorf("task panicked: %v", r)
+		}
+	}()
+
+	return task.process(aptly.Progress(task.output), task.detail)
+}
+
 // Stop signals the consumer to stop processing tasks and waits for it to finish
 func (list *List) Stop() {
 	close(list.queueDone)
@@ -130,6 +143,7 @@ func (list *List) DeleteTaskByID(ID int) (Task, error) {
 		if task.ID == ID {
 			if task.State == SUCCEEDED || task.State == FAILED {
 				list.tasks = append(tasks[:i], tasks[i+1:]...)
+				delete(list.wgTasks, ID)
 				return *task, nil
 			}
 
@@ -240,6 +254,8 @@ func (list *List) Clear() {
 	for _, task := range list.tasks {
 		if task.State == IDLE || task.State == RUNNING {
 			tasks = append(tasks, task)
+		} else {
+			delete(list.wgTasks, task.ID)
 		}
 	}
 	list.tasks = tasks
