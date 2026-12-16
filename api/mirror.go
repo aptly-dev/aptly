@@ -736,19 +736,84 @@ func apiMirrorsUpdate(c *gin.Context) {
 			close(downloadQueue)
 		}()
 
-		// update of task details need to be done in order
-		go func() {
-			for {
-				task, ok := <-taskFinished
-				if !ok {
-					return
+		// update of task details need to be done in order; a panic must not stop this
+		// goroutine, the download goroutines would block on taskFinished forever
+		updateDetail := func(entry *deb.PackageDownloadTask) {
+			defer func() {
+				if r := recover(); r != nil {
+					pushError(task.PanicToError(r, out))
 				}
+			}()
 
-				taskDetail.RemainingDownloadSize -= task.File.Checksums.Size
-				taskDetail.RemainingNumberOfPackages--
-				detail.Store(taskDetail)
+			taskDetail.RemainingDownloadSize -= entry.File.Checksums.Size
+			taskDetail.RemainingNumberOfPackages--
+			detail.Store(taskDetail)
+		}
+
+		go func() {
+			for entry := range taskFinished {
+				updateDetail(entry)
 			}
 		}()
+
+		// downloadEntry downloads one queue entry and imports it into the pool. It runs in
+		// the download goroutines, which are not covered by recover() in the task runner,
+		// so a panic is turned into a download error here and the goroutine keeps going.
+		downloadEntry := func(idx int) {
+			defer func() {
+				if r := recover(); r != nil {
+					pushError(task.PanicToError(r, out))
+				}
+			}()
+
+			entry := &queue[idx]
+
+			var e error
+
+			// provision download location
+			if pp, ok := context.PackagePool().(aptly.LocalPackagePool); ok {
+				entry.TempDownPath, e = pp.GenerateTempPath(entry.File.Filename)
+			} else {
+				var file *os.File
+				file, e = os.CreateTemp("", entry.File.Filename)
+				if e == nil {
+					entry.TempDownPath = file.Name()
+					_ = file.Close()
+				}
+			}
+			if e != nil {
+				pushError(e)
+				return
+			}
+
+			// download file...
+			e = context.Downloader().DownloadWithChecksum(
+				context,
+				remote.PackageURL(entry.File.DownloadURL()).String(),
+				entry.TempDownPath,
+				&entry.File.Checksums,
+				b.IgnoreChecksums)
+			if e != nil {
+				pushError(e)
+				return
+			}
+
+			// and import it back to the pool
+			entry.File.PoolPath, e = context.PackagePool().Import(entry.TempDownPath, entry.File.Filename, &entry.File.Checksums, true, taskCollectionFactory.ChecksumCollection(nil))
+			if e != nil {
+				pushError(e)
+				return
+			}
+
+			// update "attached" files if any
+			for _, additionalAtask := range entry.Additional {
+				additionalAtask.File.PoolPath = entry.File.PoolPath
+				additionalAtask.File.Checksums = entry.File.Checksums
+			}
+
+			entry.Done = true
+			taskFinished <- entry
+		}
 
 		log.Info().Msgf("%s: Spawning background processes...", b.Name)
 		var wg sync.WaitGroup
@@ -762,59 +827,10 @@ func apiMirrorsUpdate(c *gin.Context) {
 						if !ok {
 							return
 						}
-
-						task := &queue[idx]
-
-						var e error
-
-						// provision download location
-						if pp, ok := context.PackagePool().(aptly.LocalPackagePool); ok {
-							task.TempDownPath, e = pp.GenerateTempPath(task.File.Filename)
-						} else {
-							var file *os.File
-							file, e = os.CreateTemp("", task.File.Filename)
-							if e == nil {
-								task.TempDownPath = file.Name()
-								_ = file.Close()
-							}
-						}
-						if e != nil {
-							pushError(e)
-							continue
-						}
-
-						// download file...
-						e = context.Downloader().DownloadWithChecksum(
-							context,
-							remote.PackageURL(task.File.DownloadURL()).String(),
-							task.TempDownPath,
-							&task.File.Checksums,
-							b.IgnoreChecksums)
-						if e != nil {
-							pushError(e)
-							continue
-						}
-
-						// and import it back to the pool
-						task.File.PoolPath, err = context.PackagePool().Import(task.TempDownPath, task.File.Filename, &task.File.Checksums, true, taskCollectionFactory.ChecksumCollection(nil))
-						if err != nil {
-							//return &task.ProcessReturnValue{Code: http.StatusInternalServerError, Value: nil}, fmt.Errorf("unable to import file: %s", err)
-							pushError(err)
-							continue
-						}
-
-						// update "attached" files if any
-						for _, additionalAtask := range task.Additional {
-							additionalAtask.File.PoolPath = task.File.PoolPath
-							additionalAtask.File.Checksums = task.File.Checksums
-						}
-
-						task.Done = true
-						taskFinished <- task
+						downloadEntry(idx)
 					case <-context.Done():
 						return
 					}
-
 				}
 			}()
 		}
