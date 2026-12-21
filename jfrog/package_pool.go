@@ -88,7 +88,8 @@ func NewPackagePool(root utils.JFrogPoolStorage, downloadRetries, uploadRetries 
 	}, nil
 }
 
-func (pool *PackagePool) ensureChecksums(poolPath string, checksumStorage aptly.ChecksumStorage, remotePresent bool) (*utils.ChecksumInfo, error) {
+// ensureChecksums returns the stored checksums of an existing pool object, computing and storing them if missing.
+func (pool *PackagePool) ensureChecksums(poolPath string, checksumStorage aptly.ChecksumStorage) (*utils.ChecksumInfo, error) {
 	targetChecksums, err := checksumStorage.Get(poolPath)
 	if err != nil {
 		return nil, fmt.Errorf("error loading checksums for %q: %w", poolPath, err)
@@ -96,20 +97,6 @@ func (pool *PackagePool) ensureChecksums(poolPath string, checksumStorage aptly.
 
 	if targetChecksums != nil {
 		return targetChecksums, nil
-	}
-	if !remotePresent {
-		results, err := pool.search(pool.qualifiedObjectKey(poolPath), false)
-		if err != nil {
-			return nil, fmt.Errorf("error searching jfrog package pool key %q: %w", poolPath, err)
-		}
-
-		if len(results) == 0 {
-			return nil, nil
-		}
-
-		if len(results) != 1 {
-			return nil, fmt.Errorf("expected exactly one search result for %q, got %d", poolPath, len(results))
-		}
 	}
 
 	reader, err := pool.openChecksumReader(poolPath)
@@ -184,14 +171,12 @@ func (pool *PackagePool) Import(srcPath, basename string, checksums *utils.Check
 	}
 
 	if remoteResult != nil {
-		targetChecksums, ensureErr := pool.ensureChecksums(poolPath, checksumStorage, true)
+		targetChecksums, ensureErr := pool.ensureChecksums(poolPath, checksumStorage)
 		if ensureErr != nil {
 			return "", ensureErr
 		}
-		if targetChecksums != nil {
-			*checksums = *targetChecksums
-			return poolPath, nil
-		}
+		*checksums = *targetChecksums
+		return poolPath, nil
 	}
 
 	uploadParams := services.NewUploadParams()
@@ -252,12 +237,9 @@ func (pool *PackagePool) Verify(poolPath, basename string, checksums *utils.Chec
 		return "", false, nil
 	}
 
-	targetChecksums, err := pool.ensureChecksums(poolPath, checksumStorage, true)
+	targetChecksums, err := pool.ensureChecksums(poolPath, checksumStorage)
 	if err != nil {
 		return "", false, err
-	}
-	if targetChecksums == nil {
-		return "", false, nil
 	}
 
 	if checksums.MD5 != "" && targetChecksums.MD5 != checksums.MD5 ||
