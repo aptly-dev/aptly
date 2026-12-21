@@ -39,6 +39,7 @@ var _ = Suite(&PackagePoolSuite{})
 
 type controlledChecksumStorage struct {
 	store       map[string]utils.ChecksumInfo
+	getErr      error
 	updateErr   error
 	updateCalls int
 }
@@ -48,6 +49,9 @@ func newControlledChecksumStorage() *controlledChecksumStorage {
 }
 
 func (s *controlledChecksumStorage) Get(poolPath string) (*utils.ChecksumInfo, error) {
+	if s.getErr != nil {
+		return nil, s.getErr
+	}
 	stored, ok := s.store[poolPath]
 	if !ok {
 		return nil, nil
@@ -773,4 +777,226 @@ func (s *PackagePoolSuite) TestSearchIterationErrorIsReturned(c *C) {
 
 	_, err := s.pool.FilepathList(nil)
 	c.Assert(err, ErrorMatches, "error reading jfrog search results:.*")
+}
+
+type failingReadSeeker struct {
+	*bytes.Reader
+}
+
+func (r *failingReadSeeker) Read([]byte) (int, error) {
+	return 0, errors.New("read failed")
+}
+
+func (r *failingReadSeeker) Close() error {
+	return nil
+}
+
+type recordingProgress struct {
+	aptly.Progress
+	initCalls     int
+	shutdownCalls int
+}
+
+func (p *recordingProgress) InitBar(int64, bool, aptly.BarType) {
+	p.initCalls++
+}
+
+func (p *recordingProgress) ShutdownBar() {
+	p.shutdownCalls++
+}
+
+func (s *PackagePoolSuite) remoteDebReader(c *C) *content.ContentReader {
+	return createReader(c, []jfrogutils.ResultItem{{
+		Repo: "repo",
+		Path: path.Join("prefix", "c7", "6b"),
+		Name: "4bd12fd92e4dfe1b55b18a67a669_libboost-program-options-dev_1.49.0.1_i386.deb",
+		Size: s.debChecksums.Size,
+	}})
+}
+
+func (s *PackagePoolSuite) TestNewPackagePoolClientErrors(c *C) {
+	for _, name := range []string{"JFROG_USERNAME", "JFROG_PASSWORD", "JFROG_APIKEY", "JFROG_ACCESSTOKEN"} {
+		if value, ok := os.LookupEnv(name); ok {
+			defer func(name, value string) { _ = os.Setenv(name, value) }(name, value)
+		}
+		_ = os.Unsetenv(name)
+	}
+
+	root := utils.JFrogPoolStorage{Repository: "repo", URL: "https://example.jfrog.io/artifactory"}
+	_, err := NewPackagePool(root, 0, 0)
+	c.Assert(err, ErrorMatches, "error building jfrog package pool client config: jfrog credentials are required.*")
+
+	previousFactory := newArtifactoryManager
+	defer func() { newArtifactoryManager = previousFactory }()
+
+	root.AccessToken = "token"
+	for failingCall := 1; failingCall <= 2; failingCall++ {
+		calls := 0
+		newArtifactoryManager = func(config.Config) (artifactory.ArtifactoryServicesManager, error) {
+			calls++
+			if calls == failingCall {
+				return nil, errors.New("manager failed")
+			}
+			return &fakeJFrogManager{}, nil
+		}
+
+		_, err = NewPackagePool(root, 0, 0)
+		c.Check(err, ErrorMatches, "error creating jfrog package pool manager: manager failed")
+	}
+}
+
+func (s *PackagePoolSuite) TestImportExistingObjectChecksumErrors(c *C) {
+	openDeb := func(string) (aptly.ReadSeekerCloser, error) {
+		return &failingCloseReadSeeker{Reader: bytes.NewReader(s.debBytes)}, nil
+	}
+
+	for _, tc := range []struct {
+		name     string
+		getErr   error
+		updErr   error
+		openFn   func(string) (aptly.ReadSeekerCloser, error)
+		expected string
+	}{
+		{name: "get", getErr: errors.New("get failed"), openFn: openDeb, expected: "error loading checksums for .*: get failed"},
+		{name: "open", openFn: func(string) (aptly.ReadSeekerCloser, error) {
+			return nil, errors.New("open failed")
+		}, expected: "error opening jfrog package pool key .* for checksums: open failed"},
+		{name: "read", openFn: func(string) (aptly.ReadSeekerCloser, error) {
+			return &failingReadSeeker{Reader: bytes.NewReader(nil)}, nil
+		}, expected: "error checksumming jfrog package pool key .*: read failed"},
+		{name: "update", updErr: errors.New("update failed"), openFn: openDeb, expected: "error storing checksums for .*: update failed"},
+	} {
+		storage := newControlledChecksumStorage()
+		storage.getErr = tc.getErr
+		storage.updateErr = tc.updErr
+		s.pool.openFn = tc.openFn
+		s.manager.searchReader = s.remoteDebReader(c)
+
+		checksums := s.debChecksums
+		poolPath, err := s.pool.Import(s.debFile, filepath.Base(s.debFile), &checksums, false, storage)
+		c.Check(poolPath, Equals, "", Commentf(tc.name))
+		c.Check(err, ErrorMatches, tc.expected, Commentf(tc.name))
+	}
+	c.Check(s.manager.uploadParams, HasLen, 0)
+}
+
+func (s *PackagePoolSuite) TestImportInputErrors(c *C) {
+	checksums := utils.ChecksumInfo{}
+	_, err := s.pool.Import(filepath.Join(c.MkDir(), "missing.deb"), "missing.deb", &checksums, false, s.cs)
+	c.Check(err, NotNil)
+
+	checksums = s.debChecksums
+	_, err = s.pool.Import(s.debFile, ".", &checksums, false, s.cs)
+	c.Check(err, ErrorMatches, "filename . is invalid")
+
+	s.manager.searchErr = errors.New("search failed")
+	checksums = s.debChecksums
+	_, err = s.pool.Import(s.debFile, filepath.Base(s.debFile), &checksums, false, s.cs)
+	c.Check(err, ErrorMatches, "error searching jfrog package pool key .*: search failed")
+	c.Check(s.manager.uploadParams, HasLen, 0)
+}
+
+func (s *PackagePoolSuite) TestImportCompletesPartialChecksumsAfterUpload(c *C) {
+	checksums := s.debChecksums
+	checksums.SHA1 = ""
+	s.manager.searchReader = createReader(c, []jfrogutils.ResultItem{})
+
+	_, err := s.pool.Import(s.debFile, filepath.Base(s.debFile), &checksums, false, s.cs)
+	c.Assert(err, IsNil)
+	c.Check(checksums.SHA1, Equals, s.debChecksums.SHA1)
+}
+
+func (s *PackagePoolSuite) TestVerifyLookupErrors(c *C) {
+	checksums := utils.ChecksumInfo{SHA256: s.debChecksums.SHA256}
+	_, _, err := s.pool.Verify("", ".", &checksums, s.cs)
+	c.Check(err, ErrorMatches, "filename . is invalid")
+
+	s.manager.searchErr = errors.New("search failed")
+	_, _, err = s.pool.Verify("c7/6b/x.deb", "x.deb", &checksums, s.cs)
+	c.Check(err, ErrorMatches, "error checking size for jfrog package pool key .*: search failed")
+	s.manager.searchErr = nil
+
+	storage := newControlledChecksumStorage()
+	storage.getErr = errors.New("get failed")
+	s.manager.searchReader = s.remoteDebReader(c)
+	checksums = s.debChecksums
+	_, exists, err := s.pool.Verify("c7/6b/x.deb", "x.deb", &checksums, storage)
+	c.Check(exists, Equals, false)
+	c.Check(err, ErrorMatches, "error loading checksums for .*: get failed")
+}
+
+func (s *PackagePoolSuite) TestReadVersionInitializationErrors(c *C) {
+	s.pool.readVersionFn = func() (string, error) { return "", errors.New("version failed") }
+
+	_, err := s.pool.Open("a/b/c.deb")
+	c.Check(err, ErrorMatches, "error initializing jfrog package pool version: version failed")
+	_, err = s.pool.Size("a/b/c.deb")
+	c.Check(err, ErrorMatches, "error initializing jfrog package pool version: version failed")
+
+	s.pool.readVersionFn = func() (string, error) { return " ", nil }
+	_, err = s.pool.FilepathList(nil)
+	c.Check(err, ErrorMatches, "error initializing jfrog package pool version: JFrog Artifactory returned an empty version")
+	c.Check(s.manager.searchParams, HasLen, 0)
+	c.Check(s.manager.downloadParams, HasLen, 0)
+
+	s.pool.readVersionFn = func() (string, error) { return "7.0.0", nil }
+	s.manager.searchReader = createReader(c, []jfrogutils.ResultItem{})
+	_, err = s.pool.FilepathList(nil)
+	c.Check(err, IsNil)
+}
+
+func (s *PackagePoolSuite) TestSizeAndRemoveErrors(c *C) {
+	s.manager.searchErr = errors.New("search failed")
+	_, err := s.pool.Size("a/b/c.deb")
+	c.Check(err, ErrorMatches, "search failed")
+	_, err = s.pool.Remove("a/b/c.deb")
+	c.Check(err, ErrorMatches, "search failed")
+	s.manager.searchErr = nil
+
+	s.manager.searchReader = s.remoteDebReader(c)
+	s.manager.getPathsDeleteErr = errors.New("lookup failed")
+	_, err = s.pool.Remove("a/b/c.deb")
+	c.Check(err, ErrorMatches, "lookup failed")
+	c.Check(s.manager.deleteCalled, Equals, false)
+
+	s.manager.searchReader = s.remoteDebReader(c)
+	s.manager.getPathsDeleteErr = nil
+	s.manager.deleteErr = errors.New("delete failed")
+	_, err = s.pool.Remove("a/b/c.deb")
+	c.Check(err, ErrorMatches, "delete failed")
+}
+
+func (s *PackagePoolSuite) TestOpenTempDirError(c *C) {
+	missing := filepath.Join(c.MkDir(), "missing")
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		if value, ok := os.LookupEnv(name); ok {
+			defer func(name, value string) { _ = os.Setenv(name, value) }(name, value)
+		} else {
+			defer func(name string) { _ = os.Unsetenv(name) }(name)
+		}
+		_ = os.Setenv(name, missing)
+	}
+
+	_, err := s.pool.Open("a/b/c.deb")
+	c.Check(err, ErrorMatches, "error creating temp dir for .*")
+	c.Check(s.manager.downloadParams, HasLen, 0)
+}
+
+func (s *PackagePoolSuite) TestFilepathListReportsProgress(c *C) {
+	progress := &recordingProgress{}
+	s.manager.searchReader = createReader(c, []jfrogutils.ResultItem{
+		{Repo: "repo", Path: path.Join("prefix", "a"), Name: "b.deb"},
+	})
+
+	list, err := s.pool.FilepathList(progress)
+	c.Assert(err, IsNil)
+	c.Check(list, DeepEquals, []string{"a/b.deb"})
+	c.Check(progress.initCalls, Equals, 1)
+	c.Check(progress.shutdownCalls, Equals, 1)
+}
+
+func (s *PackagePoolSuite) TestRelativeObjectKeyOfPrefixItself(c *C) {
+	relPath, err := s.pool.relativeObjectKey(jfrogutils.ResultItem{Repo: "repo", Name: "prefix"})
+	c.Assert(err, IsNil)
+	c.Check(relPath, Equals, "")
 }

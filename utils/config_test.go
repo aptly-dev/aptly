@@ -1,11 +1,13 @@
 package utils
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 
 	. "gopkg.in/check.v1"
+	yaml "gopkg.in/yaml.v3"
 )
 
 type ConfigSuite struct {
@@ -80,6 +82,51 @@ func (s *ConfigSuite) TestLoadConfigJFrogPoolStorage(c *C) {
 	c.Assert(strings.Contains(out, `"accessToken": "test-token"`), Equals, true)
 	c.Assert(strings.Contains(out, `"prefix": "aptly-pool"`), Equals, true)
 	c.Assert(strings.Contains(out, `"serverSideCopy": true`), Equals, true)
+}
+
+func (s *ConfigSuite) TestPackagePoolStorageUnmarshalJSONTypes(c *C) {
+	pool := PackagePoolStorage{JFrog: &JFrogPoolStorage{Repository: "stale"}}
+	c.Assert(json.Unmarshal([]byte(`{"type": "azure", "container": "pool", "accountName": "account"}`), &pool), IsNil)
+	c.Check(pool.Azure, DeepEquals, &AzureEndpoint{Container: "pool", AccountName: "account"})
+	c.Check(pool.Local, IsNil)
+	c.Check(pool.JFrog, IsNil)
+
+	c.Assert(json.Unmarshal([]byte(`{"type": "local", "path": "/srv/pool"}`), &pool), IsNil)
+	c.Check(pool.Local, DeepEquals, &LocalPoolStorage{Path: "/srv/pool"})
+	c.Check(pool.Azure, IsNil)
+
+	c.Check(json.Unmarshal([]byte(`{"type": "s3"}`), &pool), ErrorMatches, "unknown pool storage type: s3")
+	c.Check(json.Unmarshal([]byte(`{"type": 1}`), &pool), NotNil)
+}
+
+func (s *ConfigSuite) TestPackagePoolStorageUnmarshalYAMLTypes(c *C) {
+	pool := PackagePoolStorage{Local: &LocalPoolStorage{Path: "/stale"}}
+	c.Assert(yaml.Unmarshal([]byte("type: azure\ncontainer: pool\naccount_name: account\n"), &pool), IsNil)
+	c.Check(pool.Azure, DeepEquals, &AzureEndpoint{Container: "pool", AccountName: "account"})
+	c.Check(pool.Local, IsNil)
+	c.Check(pool.JFrog, IsNil)
+
+	c.Assert(yaml.Unmarshal([]byte("type: local\npath: /srv/pool\n"), &pool), IsNil)
+	c.Check(pool.Local, DeepEquals, &LocalPoolStorage{Path: "/srv/pool"})
+	c.Check(pool.Azure, IsNil)
+
+	c.Check(yaml.Unmarshal([]byte("type: s3\n"), &pool), ErrorMatches, "unknown pool storage type: s3")
+	c.Check(yaml.Unmarshal([]byte("type: [azure]\n"), &pool), NotNil)
+}
+
+func (s *ConfigSuite) TestPackagePoolStorageMarshal(c *C) {
+	encoded, err := json.Marshal(&PackagePoolStorage{Azure: &AzureEndpoint{Container: "pool"}})
+	c.Assert(err, IsNil)
+	c.Check(strings.Contains(string(encoded), `"type":"azure"`), Equals, true)
+	c.Check(strings.Contains(string(encoded), `"container":"pool"`), Equals, true)
+
+	encoded, err = json.Marshal(&PackagePoolStorage{})
+	c.Assert(err, IsNil)
+	c.Check(string(encoded), Equals, "{}")
+
+	encodedYAML, err := yaml.Marshal(PackagePoolStorage{})
+	c.Assert(err, IsNil)
+	c.Check(string(encodedYAML), Equals, "{}\n")
 }
 
 func (s *ConfigSuite) TestSaveConfig(c *C) {
