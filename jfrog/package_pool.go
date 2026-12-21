@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/aptly-dev/aptly/aptly"
 	"github.com/aptly-dev/aptly/utils"
@@ -19,12 +20,15 @@ import (
 
 // PackagePool is a JFrog-backed package pool implementation.
 type PackagePool struct {
-	readManager  artifactory.ArtifactoryServicesManager
-	writeManager artifactory.ArtifactoryServicesManager
-	repository   string
-	prefix       string
-	url          string
-	openFn       func(relPath string) (aptly.ReadSeekerCloser, error)
+	readManager            artifactory.ArtifactoryServicesManager
+	writeManager           artifactory.ArtifactoryServicesManager
+	repository             string
+	prefix                 string
+	url                    string
+	openFn                 func(relPath string) (aptly.ReadSeekerCloser, error)
+	readVersionFn          func() (string, error)
+	readVersionMu          sync.Mutex
+	readVersionInitialized bool
 }
 
 var _ aptly.PackagePool = (*PackagePool)(nil)
@@ -78,6 +82,9 @@ func NewPackagePool(root utils.JFrogPoolStorage, downloadRetries, uploadRetries 
 		repository:   root.Repository,
 		prefix:       root.Prefix,
 		url:          normalizeArtifactoryURL(root.URL),
+		readVersionFn: func() (string, error) {
+			return readManager.GetConfig().GetServiceDetails().GetVersion()
+		},
 	}, nil
 }
 
@@ -133,6 +140,28 @@ func (pool *PackagePool) openChecksumReader(relPath string) (aptly.ReadSeekerClo
 	}
 
 	return pool.Open(relPath)
+}
+
+func (pool *PackagePool) initializeReadManagerVersion() error {
+	pool.readVersionMu.Lock()
+	defer pool.readVersionMu.Unlock()
+
+	if pool.readVersionInitialized {
+		return nil
+	}
+
+	if pool.readVersionFn != nil {
+		version, err := pool.readVersionFn()
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(version) == "" {
+			return fmt.Errorf("JFrog Artifactory returned an empty version")
+		}
+	}
+
+	pool.readVersionInitialized = true
+	return nil
 }
 
 func (pool *PackagePool) Import(srcPath, basename string, checksums *utils.ChecksumInfo, _ bool, checksumStorage aptly.ChecksumStorage) (string, error) {
@@ -258,6 +287,10 @@ func (pool *PackagePool) Size(relPath string) (int64, error) {
 }
 
 func (pool *PackagePool) Open(relPath string) (aptly.ReadSeekerCloser, error) {
+	if err := pool.initializeReadManagerVersion(); err != nil {
+		return nil, fmt.Errorf("error initializing jfrog package pool version: %w", err)
+	}
+
 	tempDir, err := os.MkdirTemp("", "aptly-jfrog-pool-*")
 	if err != nil {
 		return nil, fmt.Errorf("error creating temp dir for %q: %w", relPath, err)
@@ -380,6 +413,10 @@ func (pool *PackagePool) findExactObject(relPath string) (*jfrogutils.ResultItem
 }
 
 func (pool *PackagePool) search(pattern string, recursive bool) ([]jfrogutils.ResultItem, error) {
+	if err := pool.initializeReadManagerVersion(); err != nil {
+		return nil, fmt.Errorf("error initializing jfrog package pool version: %w", err)
+	}
+
 	params := services.NewSearchParams()
 	params.Pattern = pattern
 	params.Recursive = recursive
