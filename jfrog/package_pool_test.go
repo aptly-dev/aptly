@@ -4,11 +4,17 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
 
 	"github.com/aptly-dev/aptly/aptly"
 	"github.com/aptly-dev/aptly/files"
@@ -140,6 +146,71 @@ func (s *PackagePoolSuite) TestSearchAndOpenUseReadManager(c *C) {
 	c.Assert(readManager.downloadParams, HasLen, 1)
 	c.Assert(writeManager.searchParams, HasLen, 0)
 	c.Assert(writeManager.downloadParams, HasLen, 0)
+}
+
+func TestPackagePoolConcurrentOpenInitializesVersionOnce(t *testing.T) {
+	var versionRequests atomic.Int32
+	secondVersionRequest := make(chan struct{})
+	var releaseOnce sync.Once
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/system/version" {
+			if versionRequests.Add(1) == 2 {
+				releaseOnce.Do(func() { close(secondVersionRequest) })
+			}
+			select {
+			case <-secondVersionRequest:
+			case <-time.After(100 * time.Millisecond):
+			}
+			_, _ = w.Write([]byte(`{"version":"7.0.0"}`))
+			return
+		}
+		if r.URL.Path == "/api/search/aql" {
+			_, _ = w.Write([]byte(`{"results":[]}`))
+			return
+		}
+
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+
+	pool, err := NewPackagePool(utils.JFrogPoolStorage{
+		Repository: "pool",
+		URL:        server.URL,
+		User:       "user",
+		Password:   "password",
+	}, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	start := make(chan struct{})
+	openErrors := make(chan error, 2)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			reader, openErr := pool.Open("package.deb")
+			if reader != nil {
+				_ = reader.Close()
+			}
+			openErrors <- openErr
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(openErrors)
+	for openErr := range openErrors {
+		if openErr == nil {
+			t.Fatal("Open succeeded without a matching package")
+		}
+	}
+
+	if got := versionRequests.Load(); got != 1 {
+		t.Fatalf("version requests = %d, want exactly one concurrent initialization", got)
+	}
 }
 
 func (s *PackagePoolSuite) TestImportUsesWriteManager(c *C) {
