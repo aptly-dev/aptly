@@ -35,7 +35,7 @@ func apiDBCleanup(c *gin.Context) {
 
 		reflistMigration := collectionFactory.RefListCollection().NewMigration(deb.RefListMigrationOptions{})
 
-		out.Printf("Loading mirrors, local repos, snapshots and published repos...")
+		out.Printf("Loading mirrors, local repos, snapshots and published repos...\n")
 		err = collectionFactory.RemoteRepoCollection().ForEach(func(repo *deb.RemoteRepo) error {
 			sl := deb.NewSplitRefList()
 			e := collectionFactory.RefListCollection().LoadCompleteAndMigrate(sl, repo.RefKey(), reflistMigration)
@@ -116,19 +116,19 @@ func apiDBCleanup(c *gin.Context) {
 			return nil, err
 		}
 		if stats := reflistMigration.Stats(); stats.Reflists > 0 {
-			out.Printf("Split %d reflist(s) into %d bucket(s) (%d segment(s))",
+			out.Printf("Split %d reflist(s) into %d bucket(s) (%d segment(s))\n",
 				stats.Reflists, stats.Buckets, stats.Segments)
 		}
 
 		// ... and compare it to the list of all packages
-		out.Printf("Loading list of all packages...")
+		out.Printf("Loading list of all packages...\n")
 		allPackageRefs := collectionFactory.PackageCollection().AllPackageRefs()
 
 		existingPackageRefs := rs.ToFlattenedRefList()
 		toDelete := allPackageRefs.Subtract(existingPackageRefs)
 
 		// delete packages that are no longer referenced
-		out.Printf("Deleting unreferenced packages (%d)...", toDelete.Len())
+		out.Printf("Deleting unreferenced packages (%d)...\n", toDelete.Len())
 
 		// database can't err as collection factory already constructed
 		db, _ := context.Database()
@@ -153,7 +153,7 @@ func apiDBCleanup(c *gin.Context) {
 
 		bucketsToDelete.RemoveAll(existingBuckets)
 
-		out.Printf("Deleting unreferenced reflist buckets (%d)...", bucketsToDelete.Len())
+		out.Printf("Deleting unreferenced reflist buckets (%d)...\n", bucketsToDelete.Len())
 		if bucketsToDelete.Len() > 0 {
 			batch := db.CreateBatch()
 			err := bucketsToDelete.ForEach(func(digest []byte) error {
@@ -169,7 +169,7 @@ func apiDBCleanup(c *gin.Context) {
 		}
 
 		// now, build a list of files that should be present in Repository (package pool)
-		out.Printf("Building list of files referenced by packages...")
+		out.Printf("Building list of files referenced by packages...\n")
 		referencedFiles := make([]string, 0, existingPackageRefs.Len())
 
 		err = existingPackageRefs.ForEach(func(key []byte) error {
@@ -193,7 +193,7 @@ func apiDBCleanup(c *gin.Context) {
 		sort.Strings(referencedFiles)
 
 		// build a list of files in the package pool
-		out.Printf("Building list of files in package pool...")
+		out.Printf("Building list of files in package pool...\n")
 		existingFiles, err := context.PackagePool().FilepathList(out)
 		if err != nil {
 			return nil, fmt.Errorf("unable to collect file paths: %s", err)
@@ -203,7 +203,7 @@ func apiDBCleanup(c *gin.Context) {
 		filesToDelete := utils.StrSlicesSubstract(existingFiles, referencedFiles)
 
 		// delete files that are no longer referenced
-		out.Printf("Deleting unreferenced files (%d)...", len(filesToDelete))
+		out.Printf("Deleting unreferenced files (%d)...\n", len(filesToDelete))
 
 		countFilesToDelete := len(filesToDelete)
 		taskDetail := struct {
@@ -227,10 +227,10 @@ func apiDBCleanup(c *gin.Context) {
 				totalSize += size
 			}
 
-			out.Printf("Disk space freed: %s...", utils.HumanBytes(totalSize))
+			out.Printf("Disk space freed: %s...\n", utils.HumanBytes(totalSize))
 		}
 
-		out.Printf("Compacting database...")
+		out.Printf("Compacting database...\n")
 		return nil, db.CompactDB()
 	})
 }
