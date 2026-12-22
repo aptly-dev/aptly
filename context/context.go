@@ -137,6 +137,9 @@ func (context *AptlyContext) config() *utils.ConfigStructure {
 			context.StructuredLogging(false)
 			utils.SetupDefaultLogger(utils.Config.LogLevel)
 		}
+		if err := jfrog.SetupJFrogLogger(utils.Config.JFrogLogLevel); err != nil {
+			Fatal(err)
+		}
 
 		context.configLoaded = true
 
@@ -257,7 +260,15 @@ func (context *AptlyContext) newDownloader(progress aptly.Progress) aptly.Downlo
 	if downloader == "grab" {
 		return http.NewGrabDownloader(downloadLimit*1024, maxTries, progress)
 	}
-	return http.NewDownloader(downloadLimit*1024, maxTries, progress)
+	return http.NewDownloaderWithJfrogAuth(
+		downloadLimit*1024,
+		maxTries,
+		progress,
+		context.config().JFrogRemoteAuthHosts,
+		os.Getenv("JFROG_USERNAME"),
+		os.Getenv("JFROG_PASSWORD"),
+		os.Getenv("JFROG_ACCESSTOKEN"),
+	)
 }
 
 // Downloader returns instance of current downloader
@@ -400,8 +411,18 @@ func (context *AptlyContext) PackagePool() aptly.PackagePool {
 			if err != nil {
 				Fatal(err)
 			}
+		} else if storageConfig.JFrog != nil {
+			var err error
+			context.packagePool, err = jfrog.NewPackagePool(
+				*storageConfig.JFrog, context.config().DownloadRetries, context.config().UploadRetries)
+			if err != nil {
+				Fatal(err)
+			}
 		} else {
-			poolRoot := context.config().PackagePoolStorage.Local.Path
+			poolRoot := ""
+			if storageConfig.Local != nil {
+				poolRoot = storageConfig.Local.Path
+			}
 			if poolRoot == "" {
 				poolRoot = filepath.Join(context.config().GetRootDir(), "pool")
 			}
@@ -490,7 +511,7 @@ func (context *AptlyContext) GetPublishedStorage(name string) (aptly.PublishedSt
 
 			var err error
 			publishedStorage, err = jfrog.NewPublishedStorage(
-				name[6:], params)
+				name[6:], params, context.config().UploadRetries)
 			if err != nil {
 				return nil, fmt.Errorf("error creating jfrog manager: %w", err)
 			}

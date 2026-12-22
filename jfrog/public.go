@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
+	pathutil "path"
 	"strings"
 
 	"github.com/aptly-dev/aptly/aptly"
@@ -14,6 +14,7 @@ import (
 	"github.com/jfrog/jfrog-client-go/artifactory/services"
 	"github.com/jfrog/jfrog-client-go/artifactory/services/utils"
 	"github.com/jfrog/jfrog-client-go/config"
+	jfroglog "github.com/jfrog/jfrog-client-go/utils/log"
 	"github.com/pkg/errors"
 )
 
@@ -22,32 +23,67 @@ type PublishedStorage struct {
 	manager        artifactory.ArtifactoryServicesManager
 	repository     string
 	prefix         string
+	url            string
 	plusWorkaround bool
+	serverSideCopy bool
 }
 
 // Check interface
 var (
-	_ aptly.PublishedStorage = (*PublishedStorage)(nil)
+	_                     aptly.PublishedStorage = (*PublishedStorage)(nil)
+	newArtifactoryManager                        = artifactory.New
 )
 
-func createPublishedStorageConfig(url, user, password, apiKey, accessToken string) (config.Config, error) {
+func normalizeArtifactoryURL(rawURL string) string {
+	return strings.TrimRight(strings.TrimSpace(rawURL), "/")
+}
+
+// SetupJFrogLogger configures JFrog client logging using the requested level.
+func SetupJFrogLogger(level string) error {
+	var loggerLevel jfroglog.LevelType
+
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "", "info":
+		loggerLevel = jfroglog.INFO
+	case "error":
+		loggerLevel = jfroglog.ERROR
+	case "warn":
+		loggerLevel = jfroglog.WARN
+	case "debug":
+		loggerLevel = jfroglog.DEBUG
+	case "verbose":
+		loggerLevel = jfroglog.VERBOSE
+	default:
+		return fmt.Errorf("invalid JFrog log level %q: expected error, warn, info, debug, or verbose", level)
+	}
+
+	jfroglog.SetLogger(jfroglog.NewLogger(loggerLevel, nil))
+	return nil
+}
+
+func createJFrogConfig(url, user, password, apiKey, accessToken string, retries int) (config.Config, error) {
 	artDetails := auth.NewArtifactoryDetails()
 	artDetails.SetUrl(url)
 
 	if user == "" {
-		user = os.Getenv("JFROG_USERNAME");
+		user = os.Getenv("JFROG_USERNAME")
 	}
 	if password == "" {
-		password = os.Getenv("JFROG_PASSWORD");
+		password = os.Getenv("JFROG_PASSWORD")
 	}
 	if apiKey == "" {
-		apiKey = os.Getenv("JFROG_APIKEY");
+		apiKey = os.Getenv("JFROG_APIKEY")
 	}
 	if accessToken == "" {
-		accessToken = os.Getenv("JFROG_ACCESSTOKEN");
+		accessToken = os.Getenv("JFROG_ACCESSTOKEN")
 	}
 
-	if user != "" && password != "" {
+	hasUserPassword := user != "" && password != ""
+	if !hasUserPassword && apiKey == "" && accessToken == "" {
+		return nil, fmt.Errorf("jfrog credentials are required: configure JFROG_ACCESSTOKEN, JFROG_APIKEY, or both JFROG_USERNAME and JFROG_PASSWORD")
+	}
+
+	if hasUserPassword {
 		artDetails.SetUser(user)
 		artDetails.SetPassword(password)
 	} else if apiKey != "" {
@@ -59,21 +95,22 @@ func createPublishedStorageConfig(url, user, password, apiKey, accessToken strin
 	return config.NewConfigBuilder().
 		SetServiceDetails(artDetails).
 		SetDryRun(false).
+		SetHttpRetries(retries).
 		Build()
 }
 
 // NewPublishedStorageRaw creates jfrog PublishedStorage from raw connection specs
 func NewPublishedStorageRaw(
 	repository, url, user, password, apiKey, accessToken, prefix string,
-	plusWorkaround, debug bool,
+	plusWorkaround, debug bool, uploadRetries int,
 ) (*PublishedStorage, error) {
 
-	serviceConfig, err := createPublishedStorageConfig(url, user, password, apiKey, accessToken)
+	serviceConfig, err := createJFrogConfig(url, user, password, apiKey, accessToken, uploadRetries)
 	if err != nil {
 		return nil, errors.Wrap(err, "error building jfrog client config")
 	}
 
-	manager, err := artifactory.New(serviceConfig)
+	manager, err := newArtifactoryManager(serviceConfig)
 	if err != nil {
 		return nil, errors.Wrap(err, "error creating jfrog manager")
 	}
@@ -82,17 +119,24 @@ func NewPublishedStorageRaw(
 		manager:        manager,
 		repository:     repository,
 		prefix:         prefix,
+		url:            normalizeArtifactoryURL(url),
 		plusWorkaround: plusWorkaround,
 	}, nil
 }
 
 // NewPublishedStorage creates published storage from aptly configuration struct
 func NewPublishedStorage(
-	account string, root aptly_utils.JFrogPublishRoot,
+	account string, root aptly_utils.JFrogPublishRoot, uploadRetries int,
 ) (*PublishedStorage, error) {
-	return NewPublishedStorageRaw(
+	storage, err := NewPublishedStorageRaw(
 		root.Repository, root.URL, root.User, root.Password, root.APIKey, root.AccessToken,
-		root.Prefix, root.PlusWorkaround, root.Debug)
+		root.Prefix, root.PlusWorkaround, root.Debug, uploadRetries)
+	if err != nil {
+		return nil, err
+	}
+
+	storage.serverSideCopy = root.ServerSideCopy
+	return storage, nil
 }
 
 func (storage *PublishedStorage) String() string {
@@ -104,7 +148,7 @@ func (storage *PublishedStorage) MkDir(path string) error {
 }
 
 func (storage *PublishedStorage) PutFile(path string, sourceFilename string) error {
-    targetPath := filepath.Join(storage.repository, storage.prefix, path)
+	targetPath := pathutil.Join(storage.repository, storage.prefix, path)
 	if storage.plusWorkaround {
 		targetPath = strings.Replace(targetPath, "+", "%2B", -1)
 	}
@@ -119,7 +163,7 @@ func (storage *PublishedStorage) PutFile(path string, sourceFilename string) err
 }
 
 func (storage *PublishedStorage) Remove(path string) error {
-	targetPath := filepath.Join(storage.repository, storage.prefix, path)
+	targetPath := pathutil.Join(storage.repository, storage.prefix, path)
 	if storage.plusWorkaround {
 		targetPath = strings.Replace(targetPath, "+", "%2B", -1)
 	}
@@ -141,6 +185,30 @@ func (storage *PublishedStorage) RemoveDirs(path string, progress aptly.Progress
 }
 
 func (storage *PublishedStorage) LinkFromPool(publishedPrefix, publishedRelPath, fileName string, sourcePool aptly.PackagePool, sourcePath string, sourceMD5 aptly_utils.ChecksumInfo, force bool) error {
+	if pool, ok := sourcePool.(*PackagePool); ok && storage.serverSideCopy && storage.url == pool.url {
+		sourceKey := pool.qualifiedObjectKey(sourcePath)
+		targetKey := pathutil.Join(storage.repository, storage.prefix, publishedPrefix, publishedRelPath, fileName)
+		if storage.plusWorkaround {
+			sourceKey = strings.Replace(sourceKey, "+", "%2B", -1)
+			targetKey = strings.Replace(targetKey, "+", "%2B", -1)
+		}
+
+		params := services.NewMoveCopyParams()
+		params.Pattern = sourceKey
+		params.Target = targetKey
+		params.Flat = true
+
+		copied, failed, err := storage.manager.Copy(params)
+		if err != nil {
+			return fmt.Errorf("error copying %q to %q: %w", sourceKey, targetKey, err)
+		}
+		if copied != 1 || failed != 0 {
+			return fmt.Errorf("error copying %q to %q: expected copied=1 and failed=0, got copied=%d failed=%d", sourceKey, targetKey, copied, failed)
+		}
+
+		return nil
+	}
+
 	sourceFilename := sourcePath
 	cleanup := func() {}
 
@@ -179,13 +247,16 @@ func (storage *PublishedStorage) LinkFromPool(publishedPrefix, publishedRelPath,
 
 	defer cleanup()
 
-	return storage.PutFile(filepath.Join(publishedPrefix, publishedRelPath, fileName), sourceFilename)
+	return storage.PutFile(pathutil.Join(publishedPrefix, publishedRelPath, fileName), sourceFilename)
 }
 
 func (storage *PublishedStorage) Filelist(prefix string) ([]string, error) {
-    searchPattern := filepath.Join(storage.repository, storage.prefix, prefix, "*")
+	root := pathutil.Join(storage.repository, storage.prefix, prefix)
+	if storage.plusWorkaround {
+		root = strings.ReplaceAll(root, "+", "%2B")
+	}
 	params := services.NewSearchParams()
-	params.Pattern = searchPattern
+	params.Pattern = root + "/*"
 
 	reader, err := storage.manager.SearchFiles(params)
 	if err != nil {
@@ -195,21 +266,43 @@ func (storage *PublishedStorage) Filelist(prefix string) ([]string, error) {
 
 	var paths []string
 
-	for element := new(utils.ResultItem); reader.NextRecord(element) == nil; element = new(utils.ResultItem) {
-		path := element.Path + "/" + element.Name
-		relPath := strings.TrimPrefix(path, storage.repository+"/"+storage.prefix+"/")
-		if storage.plusWorkaround {
-			relPath = strings.Replace(relPath, "%2B", "+", -1)
+	if !reader.IsEmpty() {
+		for {
+			element := new(utils.ResultItem)
+			if err := reader.NextRecord(element); err != nil {
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				return nil, fmt.Errorf("error reading jfrog publication listing: %w", err)
+			}
+
+			fullPath := pathutil.Join(element.Path, element.Name)
+			if element.Repo != "" {
+				fullPath = pathutil.Join(element.Repo, element.Path, element.Name)
+			}
+			if storage.plusWorkaround {
+				fullPath = strings.ReplaceAll(fullPath, "+", "%2B")
+			}
+			if !strings.HasPrefix(fullPath, root+"/") {
+				return nil, fmt.Errorf("search result path %q is outside publication prefix %q", fullPath, root)
+			}
+			relPath := strings.TrimPrefix(fullPath, root+"/")
+			if storage.plusWorkaround {
+				relPath = strings.ReplaceAll(relPath, "%2B", "+")
+			}
+			paths = append(paths, relPath)
 		}
-		paths = append(paths, relPath)
+	}
+	if err := reader.GetError(); err != nil {
+		return nil, fmt.Errorf("error reading jfrog publication listing: %w", err)
 	}
 
 	return paths, nil
 }
 
 func (storage *PublishedStorage) RenameFile(oldName, newName string) error {
-	oldTarget := filepath.Join(storage.repository, storage.prefix, oldName)
-	newTarget := filepath.Join(storage.repository, storage.prefix, newName)
+	oldTarget := pathutil.Join(storage.repository, storage.prefix, oldName)
+	newTarget := pathutil.Join(storage.repository, storage.prefix, newName)
 
 	if storage.plusWorkaround {
 		oldTarget = strings.Replace(oldTarget, "+", "%2B", -1)
@@ -226,8 +319,8 @@ func (storage *PublishedStorage) RenameFile(oldName, newName string) error {
 }
 
 func (storage *PublishedStorage) SymLink(src string, dst string) error {
-	oldTarget := filepath.Join(storage.repository, storage.prefix, src)
-	newTarget := filepath.Join(storage.repository, storage.prefix, dst)
+	oldTarget := pathutil.Join(storage.repository, storage.prefix, src)
+	newTarget := pathutil.Join(storage.repository, storage.prefix, dst)
 
 	if storage.plusWorkaround {
 		oldTarget = strings.Replace(oldTarget, "+", "%2B", -1)
@@ -243,8 +336,15 @@ func (storage *PublishedStorage) SymLink(src string, dst string) error {
 	props.AddProperty("SymLink", src)
 	params.SetTargetProps(props)
 
-	_, _, err := storage.manager.Copy(params)
-	return err
+	copied, failed, err := storage.manager.Copy(params)
+	if err != nil {
+		return err
+	}
+	if copied != 1 || failed != 0 {
+		return fmt.Errorf("error copying %q to %q: expected copied=1 and failed=0, got copied=%d failed=%d", oldTarget, newTarget, copied, failed)
+	}
+
+	return nil
 }
 
 func (storage *PublishedStorage) HardLink(src string, dst string) error {
@@ -252,7 +352,7 @@ func (storage *PublishedStorage) HardLink(src string, dst string) error {
 }
 
 func (storage *PublishedStorage) FileExists(path string) (bool, error) {
-    targetPath := filepath.Join(storage.repository, storage.prefix, path)
+	targetPath := pathutil.Join(storage.repository, storage.prefix, path)
 	if storage.plusWorkaround {
 		targetPath = strings.Replace(targetPath, "+", "%2B", -1)
 	}
@@ -272,7 +372,7 @@ func (storage *PublishedStorage) FileExists(path string) (bool, error) {
 }
 
 func (storage *PublishedStorage) ReadLink(path string) (string, error) {
-    targetPath := filepath.Join(storage.repository, storage.prefix, path)
+	targetPath := pathutil.Join(storage.repository, storage.prefix, path)
 	if storage.plusWorkaround {
 		targetPath = strings.Replace(targetPath, "+", "%2B", -1)
 	}
@@ -283,9 +383,9 @@ func (storage *PublishedStorage) ReadLink(path string) (string, error) {
 	}
 
 	for k, v := range props.Properties {
-	    if k == "SymLink" && len(v) > 0 {
-	        return v[0], nil
-	    }
+		if k == "SymLink" && len(v) > 0 {
+			return v[0], nil
+		}
 	}
 
 	return "", nil
