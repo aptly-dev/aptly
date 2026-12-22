@@ -220,7 +220,11 @@ func maybeRunTaskInBackground(c *gin.Context, name string, resources []string, p
 		err, _ := context.TaskList().GetTaskErrorByID(task.ID)
 		_, _ = context.TaskList().DeleteTaskByID(task.ID)
 		if err != nil {
-			AbortWithJSONError(c, retValue.Code, err)
+			code := http.StatusInternalServerError
+			if retValue != nil && retValue.Code >= 400 {
+				code = retValue.Code
+			}
+			AbortWithJSONError(c, code, err)
 			return
 		}
 		if retValue != nil {

@@ -2,6 +2,7 @@ package task
 
 import (
 	"fmt"
+	"runtime/debug"
 	"sync"
 
 	"github.com/aptly-dev/aptly/aptly"
@@ -50,7 +51,7 @@ func (list *List) consumer() {
 			list.Unlock()
 
 			go func() {
-				retValue, err := task.process(aptly.Progress(task.output), task.detail)
+				retValue, err := runProcess(task)
 
 				// Update task completion state and cleanup with list lock held
 				list.Lock()
@@ -99,6 +100,37 @@ func (list *List) consumer() {
 	}
 }
 
+// PanicToError turns a recovered panic value into an error and prints the stack trace to out.
+// It must be called with the result of recover() in a deferred function:
+//
+//	defer func() {
+//		if r := recover(); r != nil {
+//			err = task.PanicToError(r, out)
+//		}
+//	}()
+//
+// recover() only catches panics of its own goroutine, so goroutines started by a task
+// process need their own deferred recover.
+func PanicToError(r interface{}, out aptly.Progress) error {
+	if out != nil {
+		out.Printf("panic: %v\n%s", r, debug.Stack())
+	}
+	return fmt.Errorf("task panicked: %v", r)
+}
+
+// runProcess runs the task process and turns a panic into a task error,
+// so a panicking task fails instead of crashing the whole process
+func runProcess(task *Task) (retValue *ProcessReturnValue, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			retValue = nil
+			err = PanicToError(r, task.output)
+		}
+	}()
+
+	return task.process(aptly.Progress(task.output), task.detail)
+}
+
 // Stop signals the consumer to stop processing tasks and waits for it to finish
 func (list *List) Stop() {
 	close(list.queueDone)
@@ -130,6 +162,7 @@ func (list *List) DeleteTaskByID(ID int) (Task, error) {
 		if task.ID == ID {
 			if task.State == SUCCEEDED || task.State == FAILED {
 				list.tasks = append(tasks[:i], tasks[i+1:]...)
+				delete(list.wgTasks, ID)
 				return *task, nil
 			}
 
@@ -240,6 +273,8 @@ func (list *List) Clear() {
 	for _, task := range list.tasks {
 		if task.State == IDLE || task.State == RUNNING {
 			tasks = append(tasks, task)
+		} else {
+			delete(list.wgTasks, task.ID)
 		}
 	}
 	list.tasks = tasks
