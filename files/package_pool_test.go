@@ -43,6 +43,15 @@ func (s *PackagePoolSuite) TestLegacyPath(c *C) {
 	c.Assert(err, ErrorMatches, ".*is invalid")
 	_, err = s.pool.LegacyPath("a/b/package.deb", &utils.ChecksumInfo{MD5: "9"})
 	c.Assert(err, ErrorMatches, ".*MD5 is missing")
+	_, err = s.pool.LegacyPath("..", &s.checksum)
+	c.Assert(err, ErrorMatches, ".*is invalid")
+	_, err = s.pool.LegacyPath("package.deb", &utils.ChecksumInfo{MD5: "../../x"})
+	c.Assert(err, ErrorMatches, ".*MD5 is missing")
+
+	_, err = s.pool.buildPoolPath("package.deb", &utils.ChecksumInfo{SHA256: "abc"})
+	c.Assert(err, ErrorMatches, ".*SHA256 is missing")
+	_, err = s.pool.buildPoolPath("package.deb", &utils.ChecksumInfo{SHA256: "../../../../../../../../../../../x"})
+	c.Assert(err, ErrorMatches, ".*SHA256 is missing")
 }
 
 func (s *PackagePoolSuite) TestFilepathList(c *C) {

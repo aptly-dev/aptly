@@ -906,6 +906,18 @@ func (p *PublishedRepo) Publish(packagePool aptly.PackagePool, publishedStorageP
 		p.Architectures = utils.StrSliceDeduplicate(p.Architectures)
 	}
 
+	for _, arch := range p.Architectures {
+		if !isSafePathComponent(arch) {
+			return fmt.Errorf("architecture %q is not a valid directory name", arch)
+		}
+	}
+
+	for _, component := range p.Components() {
+		if !isSafeRelativePath(component) {
+			return fmt.Errorf("component %q is not a valid directory name", component)
+		}
+	}
+
 	var suffix string
 	if p.rePublishing {
 		suffix = ".tmp." + uuid.NewString()

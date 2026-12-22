@@ -446,6 +446,49 @@ func (s *PackageSuite) TestPoolDirectory(c *C) {
 	p.Source = "l"
 	_, err = p.PoolDirectory()
 	c.Check(err, ErrorMatches, ".* too short")
+
+	p = NewPackageFromControlFile(packageStanza.Copy())
+	p.Source = "lib"
+	dir, err = p.PoolDirectory()
+	c.Check(err, IsNil)
+	c.Check(dir, Equals, "lib/lib")
+
+	for _, source := range []string{"../../../../home/user/.ssh", "a/b", "a\\b", "..", ".hidden"} {
+		p = NewPackageFromControlFile(packageStanza.Copy())
+		p.Source = source
+		_, err = p.PoolDirectory()
+		c.Check(err, ErrorMatches, ".* is not a valid directory name", Commentf("source %q", source))
+	}
+
+	p, err = NewSourcePackageFromControlFile(s.sourceStanza.Copy())
+	c.Assert(err, IsNil)
+	p.Name = "../../tmp/x"
+	_, err = p.PoolDirectory()
+	c.Check(err, ErrorMatches, ".* is not a valid directory name")
+}
+
+func (s *PackageSuite) TestValidate(c *C) {
+	c.Check(NewPackageFromControlFile(s.stanza).Validate(), IsNil)
+
+	src, err := NewSourcePackageFromControlFile(s.sourceStanza.Copy())
+	c.Assert(err, IsNil)
+	c.Check(src.Validate(), IsNil)
+
+	p := NewPackageFromControlFile(packageStanza.Copy())
+	p.Source = "../x"
+	c.Check(p.Validate(), ErrorMatches, ".* is not a valid directory name")
+
+	p = NewPackageFromControlFile(packageStanza.Copy())
+	p.Architecture = "../../x"
+	c.Check(p.Validate(), ErrorMatches, "architecture .* is not a valid directory name")
+
+	stanza := packageStanza.Copy()
+	stanza["Filename"] = "pool/main/a/alien-arena/.."
+	c.Check(NewPackageFromControlFile(stanza).Validate(), ErrorMatches, "file name .* is not a valid file name")
+
+	stanza = packageStanza.Copy()
+	stanza["SHA256"] = "../../../../../../../../../../../x"
+	c.Check(NewPackageFromControlFile(stanza).Validate(), ErrorMatches, "file .* has an invalid checksum")
 }
 
 func (s *PackageSuite) TestLinkFromPool(c *C) {

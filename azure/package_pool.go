@@ -2,6 +2,7 @@ package azure
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -34,10 +35,29 @@ func (pool *PackagePool) String() string {
 	return pool.az.String()
 }
 
-func (pool *PackagePool) buildPoolPath(filename string, checksums *utils.ChecksumInfo) string {
+func (pool *PackagePool) buildPoolPath(filename string, checksums *utils.ChecksumInfo) (string, error) {
+	filename = filepath.Base(filename)
+	if filename == "." || filename == ".." || filename == "/" {
+		return "", fmt.Errorf("filename %s is invalid", filename)
+	}
+
 	hash := checksums.SHA256
+	if len(hash) < 32 || !isHex(hash[0:32]) {
+		return "", fmt.Errorf("unable to compute pool location for filename %v, SHA256 is missing", filename)
+	}
+
 	// Use the same path as the file pool, for compat reasons.
-	return filepath.Join(hash[0:2], hash[2:4], hash[4:32]+"_"+filename)
+	return filepath.Join(hash[0:2], hash[2:4], hash[4:32]+"_"+filename), nil
+}
+
+// isHex checks that s consists only of hex digits, so that it is safe as a pool path component
+func isHex(s string) bool {
+	for _, r := range s {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F') {
+			return false
+		}
+	}
+	return true
 }
 
 func (pool *PackagePool) ensureChecksums(poolPath string, checksumStorage aptly.ChecksumStorage) (*utils.ChecksumInfo, error) {
@@ -142,7 +162,10 @@ func (pool *PackagePool) Import(srcPath, basename string, checksums *utils.Check
 		}
 	}
 
-	path := pool.buildPoolPath(basename, checksums)
+	path, err := pool.buildPoolPath(basename, checksums)
+	if err != nil {
+		return "", err
+	}
 	targetChecksums, err := pool.ensureChecksums(path, checksumStorage)
 	if err != nil {
 		return "", err
@@ -182,7 +205,11 @@ func (pool *PackagePool) Import(srcPath, basename string, checksums *utils.Check
 func (pool *PackagePool) Verify(poolPath, basename string, checksums *utils.ChecksumInfo, checksumStorage aptly.ChecksumStorage) (string, bool, error) {
 	if poolPath == "" {
 		if checksums.SHA256 != "" {
-			poolPath = pool.buildPoolPath(basename, checksums)
+			var err error
+			poolPath, err = pool.buildPoolPath(basename, checksums)
+			if err != nil {
+				return "", false, err
+			}
 		} else {
 			// No checksums or pool path, so no idea what file to look for.
 			return "", false, nil

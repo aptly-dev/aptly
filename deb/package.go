@@ -734,6 +734,70 @@ func (p *Package) LinkFromPool(publishedStorage aptly.PublishedStorage, packageP
 	return nil
 }
 
+// isSafePathComponent checks that a value from package metadata can be used as a single
+// directory or file name component: it must not contain path separators and must not
+// start with a dot (which also rejects "." and "..")
+func isSafePathComponent(s string) bool {
+	return s != "" && !strings.ContainsAny(s, "/\\") && !strings.HasPrefix(s, ".")
+}
+
+// isSafeRelativePath checks that a value can be used as a relative path below a directory:
+// it may contain "/" (e.g. component "updates/main"), but must not be absolute, contain ".."
+// elements or backslashes
+func isSafeRelativePath(s string) bool {
+	return filepath.IsLocal(s) && !strings.Contains(s, "\\")
+}
+
+// isHexChecksum checks that a checksum from package metadata is either empty or
+// a hex string of the expected length
+func isHexChecksum(s string, length int) bool {
+	if s == "" {
+		return true
+	}
+	if len(s) != length {
+		return false
+	}
+	for _, r := range s {
+		if !strings.ContainsRune("0123456789abcdefABCDEF", r) {
+			return false
+		}
+	}
+	return true
+}
+
+// Validate checks that package metadata used to build file system paths and pool locations
+// is safe: pool directory, architectures, file names and checksums
+func (p *Package) Validate() error {
+	if !p.IsInstaller {
+		if _, err := p.PoolDirectory(); err != nil {
+			return err
+		}
+	}
+
+	for _, arch := range []string{p.Architecture, p.ArchitectureVariant, p.SourceArchitecture} {
+		if arch != "" && !isSafePathComponent(arch) {
+			return fmt.Errorf("architecture %q is not a valid directory name", arch)
+		}
+	}
+
+	for _, f := range p.Files() {
+		if p.IsInstaller {
+			if !isSafeRelativePath(f.Filename) {
+				return fmt.Errorf("file name %q is not a valid relative path", f.Filename)
+			}
+		} else if !isSafePathComponent(f.Filename) {
+			return fmt.Errorf("file name %q is not a valid file name", f.Filename)
+		}
+
+		if !isHexChecksum(f.Checksums.MD5, 32) || !isHexChecksum(f.Checksums.SHA1, 40) ||
+			!isHexChecksum(f.Checksums.SHA256, 64) || !isHexChecksum(f.Checksums.SHA512, 128) {
+			return fmt.Errorf("file %q has an invalid checksum", f.Filename)
+		}
+	}
+
+	return nil
+}
+
 // PoolDirectory returns directory in package pool of published repository for this package files
 func (p *Package) PoolDirectory() (string, error) {
 	source := p.Source
@@ -747,12 +811,15 @@ func (p *Package) PoolDirectory() (string, error) {
 		return "", fmt.Errorf("package source %s too short", source)
 	}
 
+	if !isSafePathComponent(source) {
+		return "", fmt.Errorf("package source %q is not a valid directory name", source)
+	}
+
 	var subdir string
 	if strings.HasPrefix(source, "lib") {
-		subdir = source[:4]
+		subdir = source[:min(4, len(source))]
 	} else {
 		subdir = source[:1]
-
 	}
 
 	return filepath.Join(subdir, source), nil

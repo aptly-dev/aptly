@@ -117,7 +117,7 @@ func (c *Changes) Prepare() error {
 	var err error
 
 	for _, file := range c.Files {
-		if filepath.Dir(file.Filename) != "." {
+		if filepath.Dir(file.Filename) != "." || !isSafePathComponent(file.Filename) {
 			return fmt.Errorf("file is not in the same folder as .changes file: %s", file.Filename)
 		}
 

@@ -46,29 +46,39 @@ func NewPackagePool(root string, supportLegacyPaths bool) *PackagePool {
 // LegacyPath returns path relative to pool's root for pre-1.1 aptly (based on MD5)
 func (pool *PackagePool) LegacyPath(filename string, checksums *utils.ChecksumInfo) (string, error) {
 	filename = filepath.Base(filename)
-	if filename == "." || filename == "/" {
+	if filename == "." || filename == ".." || filename == "/" {
 		return "", fmt.Errorf("filename %s is invalid", filename)
 	}
 
 	hashMD5 := checksums.MD5
 
-	if len(hashMD5) < 4 {
+	if len(hashMD5) < 4 || !isHex(hashMD5[0:4]) {
 		return "", fmt.Errorf("unable to compute pool location for filename %v, MD5 is missing", filename)
 	}
 
 	return filepath.Join(hashMD5[0:2], hashMD5[2:4], filename), nil
 }
 
+// isHex checks that s consists only of hex digits, so that it is safe as a pool path component
+func isHex(s string) bool {
+	for _, r := range s {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F') {
+			return false
+		}
+	}
+	return true
+}
+
 // buildPoolPath generates pool path based on file checksum
 func (pool *PackagePool) buildPoolPath(filename string, checksums *utils.ChecksumInfo) (string, error) {
 	filename = filepath.Base(filename)
-	if filename == "." || filename == "/" {
+	if filename == "." || filename == ".." || filename == "/" {
 		return "", fmt.Errorf("filename %s is invalid", filename)
 	}
 
 	hash := checksums.SHA256
 
-	if len(hash) < 4 {
+	if len(hash) < 32 || !isHex(hash[0:32]) {
 		// this should never happen in real life
 		return "", fmt.Errorf("unable to compute pool location for filename %v, SHA256 is missing", filename)
 	}
