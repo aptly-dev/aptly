@@ -357,8 +357,8 @@ func (s *PublishedStorageSuite) TestLinkFromPoolCache(c *C) {
 	err = s.storage.LinkFromPool("publish-prefix", filepath.Join("pool", "b"), "mars-invaders_1.03.deb", pool, src1, cksum1, false)
 	c.Check(err, IsNil)
 
-	// Check no listing request was done to the server (pathCache is used)
-	s.checkGetRequestsEqual(c, "/test?", []string{})
+	// Check only one listing request was done for the new publish prefix
+	s.checkGetRequestsEqual(c, "/test?", []string{"/test?list-type=2&max-keys=1000&prefix=publish-prefix%2Fpool%2F"})
 
 	s.srv.Requests = nil
 	// Publish two packages at a prefixed storage
@@ -381,8 +381,8 @@ func (s *PublishedStorageSuite) TestLinkFromPoolCache(c *C) {
 	err = s.prefixedStorage.LinkFromPool("publish-prefix", filepath.Join("pool", "b"), "mars-invaders_1.03.deb", pool, src1, cksum1, false)
 	c.Check(err, IsNil)
 
-	// Check no listing request was done to the server (pathCache is used)
-	s.checkGetRequestsEqual(c, "/test?", []string{})
+	// Check only one listing request was done for the new publish prefix
+	s.checkGetRequestsEqual(c, "/test?", []string{"/test?list-type=2&max-keys=1000&prefix=lala%2Fpublish-prefix%2Fpool%2F"})
 
 	// This step checks that files already exists in S3 and skip upload (which would fail if not skipped).
 	err = s.prefixedStorage.LinkFromPool("publish-prefix", filepath.Join("pool", "a"), "mars-invaders_1.03.deb", pool, "non-existent-file", cksum1, false)
@@ -393,6 +393,29 @@ func (s *PublishedStorageSuite) TestLinkFromPoolCache(c *C) {
 	c.Check(err, IsNil)
 	err = s.storage.LinkFromPool("", filepath.Join("pool", "a"), "mars-invaders_1.03.deb", pool, "non-existent-file", cksum1, false)
 	c.Check(err, IsNil)
+}
+
+func (s *PublishedStorageSuite) TestLinkFromPoolSecondPrefix(c *C) {
+	pool := files.NewPackagePool(c.MkDir(), false)
+	cksum := utils.ChecksumInfo{MD5: "c1df1da7a1ce305a3b60af9d5733ac1d"}
+
+	tmpFile := filepath.Join(c.MkDir(), "mars-invaders_1.03.deb")
+	c.Assert(os.WriteFile(tmpFile, []byte("Contents"), 0644), IsNil)
+	src, err := pool.Import(tmpFile, "mars-invaders_1.03.deb", &cksum, true, files.NewMockChecksumStorage())
+	c.Assert(err, IsNil)
+
+	s.PutFile(c, "second/pool/main/same.deb", []byte("Contents"))
+	s.PutFile(c, "second/pool/main/different.deb", []byte("Spam"))
+
+	c.Assert(s.storage.LinkFromPool("first", "pool/main", "a.deb", pool, src, cksum, false), IsNil)
+
+	// Existing file is not uploaded again (the missing source would fail)
+	c.Check(s.storage.LinkFromPool("second", "pool/main", "same.deb", pool, "non-existent-file", cksum, false), IsNil)
+
+	// Different file is not overwritten without force
+	err = s.storage.LinkFromPool("second", "pool/main", "different.deb", pool, src, cksum, false)
+	c.Check(err, ErrorMatches, ".*file already exists and is different.*")
+	c.Check(s.GetFile(c, "second/pool/main/different.deb"), DeepEquals, []byte("Spam"))
 }
 
 func (s *PublishedStorageSuite) TestSymLink(c *C) {
