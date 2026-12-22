@@ -144,6 +144,20 @@ func (s *PackagePoolSuite) TestImportOk(c *C) {
 	c.Check(checksum.SHA512, Equals, "d7302241373da972aa9b9e71d2fd769b31a38f71182aa71bc0d69d090d452c69bb74b8612c002ccf8a89c279ced84ac27177c8b92d20f00023b3d268e6cec69c")
 }
 
+func (s *PackagePoolSuite) TestBuildPoolPathInvalid(c *C) {
+	_, err := s.pool.buildPoolPath("..", &utils.ChecksumInfo{SHA256: "c76b4bd12fd92e4dfe1b55b18a67a669d92f62985d6a96c8a21d96120982cf12"})
+	c.Check(err, ErrorMatches, ".*is invalid")
+	_, err = s.pool.buildPoolPath("package.deb", &utils.ChecksumInfo{SHA256: "abc"})
+	c.Check(err, ErrorMatches, ".*SHA256 is missing")
+	_, err = s.pool.buildPoolPath("package.deb", &utils.ChecksumInfo{SHA256: "../../../../../../../../../../../x"})
+	c.Check(err, ErrorMatches, ".*SHA256 is missing")
+
+	_, err = s.pool.Import(s.debFile, "..", &utils.ChecksumInfo{}, false, s.cs)
+	c.Check(err, ErrorMatches, ".*is invalid")
+	_, _, err = s.pool.Verify("", "package.deb", &utils.ChecksumInfo{SHA256: "../../../../../../../../../../../x"}, s.cs)
+	c.Check(err, ErrorMatches, ".*SHA256 is missing")
+}
+
 func (s *PackagePoolSuite) TestVerify(c *C) {
 	// file doesn't exist yet
 	ppath, exists, err := s.pool.Verify("", filepath.Base(s.debFile), &utils.ChecksumInfo{}, s.cs)

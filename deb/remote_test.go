@@ -290,6 +290,36 @@ func (s *RemoteRepoSuite) TestFetchWrongComponent(c *C) {
 	c.Assert(err, ErrorMatches, "component xyz not available in repo.*")
 }
 
+func (s *RemoteRepoSuite) TestFetchInvalidComponent(c *C) {
+	downloader := http.NewFakeDownloader().ExpectResponse("http://mirror.yandex.ru/debian/dists/squeeze/Release",
+		strings.Replace(exampleReleaseFile, "Components: main", "Components: main ../x", 1))
+	err := s.repo.Fetch(downloader, nil, true)
+	c.Assert(err, ErrorMatches, "component .* in release file is not a valid directory name")
+}
+
+func (s *RemoteRepoSuite) TestDownloadSkipsInvalidPackage(c *C) {
+	s.repo.Architectures = []string{"i386"}
+
+	err := s.repo.Fetch(s.downloader, nil, true)
+	c.Assert(err, IsNil)
+
+	invalid := strings.Replace(examplePackagesFile, "Source: amanda", "Source: ../amanda", 1)
+
+	s.downloader.ExpectError("http://mirror.yandex.ru/debian/dists/squeeze/main/binary-i386/Packages.bz2", &http.Error{Code: 404})
+	s.downloader.ExpectError("http://mirror.yandex.ru/debian/dists/squeeze/main/binary-i386/Packages.gz", &http.Error{Code: 404})
+	s.downloader.ExpectError("http://mirror.yandex.ru/debian/dists/squeeze/main/binary-i386/Packages.xz", &http.Error{Code: 404})
+	s.downloader.ExpectResponse("http://mirror.yandex.ru/debian/dists/squeeze/main/binary-i386/Packages", invalid)
+
+	err = s.repo.DownloadPackageIndexes(s.progress, s.downloader, nil, s.collectionFactory, true, true)
+	c.Assert(err, IsNil)
+	c.Assert(s.downloader.Empty(), Equals, true)
+
+	queue, size, err := s.repo.BuildDownloadQueue(s.packagePool, s.collectionFactory.PackageCollection(), s.cs, false)
+	c.Assert(err, IsNil)
+	c.Check(size, Equals, int64(0))
+	c.Check(queue, HasLen, 0)
+}
+
 func (s *RemoteRepoSuite) TestEncodeDecode(c *C) {
 	repo := &RemoteRepo{}
 	err := repo.Decode(s.repo.Encode())

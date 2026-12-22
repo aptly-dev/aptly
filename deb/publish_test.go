@@ -551,6 +551,17 @@ func (s *PublishedRepoSuite) TestPublish(c *C) {
 	c.Assert(err, IsNil)
 }
 
+func (s *PublishedRepoSuite) TestPublishInvalidPaths(c *C) {
+	s.repo.Architectures = []string{"i386", "../x"}
+	err := s.repo.Publish(s.packagePool, s.provider, s.factory, &NullSigner{}, nil, false, "")
+	c.Check(err, ErrorMatches, "architecture .* is not a valid directory name")
+
+	s.repo.Architectures = []string{"i386"}
+	s.repo.Sources["../x"] = s.repo.Sources["main"]
+	err = s.repo.Publish(s.packagePool, s.provider, s.factory, &NullSigner{}, nil, false, "")
+	c.Check(err, ErrorMatches, "component .* is not a valid directory name")
+}
+
 func (s *PublishedRepoSuite) TestPublishAppStream(c *C) {
 	// Components + icons
 	content1 := []byte("DEP-11 test content for Components-amd64.yml.gz")
