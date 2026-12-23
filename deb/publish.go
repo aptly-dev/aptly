@@ -8,7 +8,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -973,15 +972,7 @@ func (p *PublishedRepo) Publish(packagePool aptly.PackagePool, publishedStorageP
 	}
 
 	parallelPackages := os.Getenv("APTLY_PARALLEL_PACKAGES") != "0"
-	packageWorkerCount := runtime.NumCPU()
-	if workerCountEnv := os.Getenv("APTLY_PARALLEL_PACKAGE_WORKERS"); workerCountEnv != "" {
-		if workerCount, parseErr := strconv.Atoi(workerCountEnv); parseErr == nil && workerCount > 0 {
-			packageWorkerCount = workerCount
-		}
-	}
-	if packageWorkerCount < 1 {
-		packageWorkerCount = 1
-	}
+	packageWorkerCount := utils.Config.GetPublishConcurrency()
 
 	var packageWorkerTokens chan struct{}
 	if parallelPackages {

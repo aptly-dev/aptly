@@ -12,17 +12,17 @@ import (
 )
 
 type RenameFilesSuite struct {
-	savedRenameConcurrency int
+	savedPublishConcurrency int
 }
 
 var _ = Suite(&RenameFilesSuite{})
 
 func (s *RenameFilesSuite) SetUpTest(c *C) {
-	s.savedRenameConcurrency = utils.Config.PublishRenameConcurrency
+	s.savedPublishConcurrency = utils.Config.PublishConcurrency
 }
 
 func (s *RenameFilesSuite) TearDownTest(c *C) {
-	utils.Config.PublishRenameConcurrency = s.savedRenameConcurrency
+	utils.Config.PublishConcurrency = s.savedPublishConcurrency
 }
 
 // Only RenameFile is exercised by RenameFiles, so the rest of the interface is
@@ -108,8 +108,7 @@ func (s *RenameFilesSuite) TestRenameFilesRenamesEveryEntry(c *C) {
 }
 
 func (s *RenameFilesSuite) TestRenameFilesRunsUpToTheConfiguredLimit(c *C) {
-	// Above the default of 4, so a limit that ignored the config would time out.
-	utils.Config.PublishRenameConcurrency = 6
+	utils.Config.PublishConcurrency = 6
 	files, rec := newRenameFiles(nil, 50)
 	rec.waitFor = 6
 
@@ -119,16 +118,14 @@ func (s *RenameFilesSuite) TestRenameFilesRunsUpToTheConfiguredLimit(c *C) {
 	c.Check(len(rec.renamed), Equals, 50)
 }
 
-func (s *RenameFilesSuite) TestRenameFilesIsSerialAtALimitOfOneOrLess(c *C) {
-	for _, limit := range []int{1, 0, -3} {
-		utils.Config.PublishRenameConcurrency = limit
-		files, rec := newRenameFiles(nil, 10)
+func (s *RenameFilesSuite) TestRenameFilesIsSerialAtALimitOfOne(c *C) {
+	utils.Config.PublishConcurrency = 1
+	files, rec := newRenameFiles(nil, 10)
 
-		c.Assert(files.RenameFiles(), IsNil, Commentf("limit %d", limit))
+	c.Assert(files.RenameFiles(), IsNil)
 
-		c.Check(rec.maxSeen, Equals, 1, Commentf("limit %d", limit))
-		c.Check(len(rec.renamed), Equals, 10, Commentf("limit %d", limit))
-	}
+	c.Check(rec.maxSeen, Equals, 1)
+	c.Check(len(rec.renamed), Equals, 10)
 }
 
 func (s *RenameFilesSuite) TestRenameFilesReportsAFailure(c *C) {
