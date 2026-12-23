@@ -98,7 +98,7 @@ func (az *azContext) internalFilelist(prefix string, progress aptly.Progress) (p
 		}
 		if progress != nil {
 			time.Sleep(time.Duration(500) * time.Millisecond)
-			progress.AddBar(1)
+			progress.AddBar(len(page.Segment.BlobItems))
 		}
 	}
 
