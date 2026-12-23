@@ -70,11 +70,9 @@ func (az *azContext) internalFilelist(prefix string, progress aptly.Progress) (p
 	}
 
 	ctx := context.Background()
-	maxResults := int32(1)
 	pager := az.client.NewListBlobsFlatPager(az.container, &azblob.ListBlobsFlatOptions{
-		Prefix:     &prefix,
-		MaxResults: &maxResults,
-		Include:    azblob.ListBlobsInclude{Metadata: true},
+		Prefix:  &prefix,
+		Include: azblob.ListBlobsInclude{Metadata: true},
 	})
 
 	// Iterate over each page
@@ -98,7 +96,7 @@ func (az *azContext) internalFilelist(prefix string, progress aptly.Progress) (p
 		}
 		if progress != nil {
 			time.Sleep(time.Duration(500) * time.Millisecond)
-			progress.AddBar(1)
+			progress.AddBar(len(page.Segment.BlobItems))
 		}
 	}
 
