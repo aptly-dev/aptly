@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"cloud.google.com/go/storage"
 	"github.com/aptly-dev/aptly/aptly"
@@ -31,6 +32,7 @@ type PublishedStorage struct {
 	disableMultiDel bool
 	debug           bool
 	pathCache       map[string]string
+	pathCacheMutex  sync.Mutex
 }
 
 var (
@@ -199,7 +201,9 @@ func (g *PublishedStorage) Remove(path string) error {
 		return errors.Wrap(err, fmt.Sprintf("error deleting %s from %s", path, g))
 	}
 
+	g.pathCacheMutex.Lock()
 	delete(g.pathCache, path)
+	g.pathCacheMutex.Unlock()
 
 	return nil
 }
@@ -235,9 +239,12 @@ func (g *PublishedStorage) LinkFromPool(publishedPrefix, publishedRelPath, fileN
 	relPath := filepath.Join(publishedDirectory, fileName)
 	poolPath := filepath.Join(g.prefix, relPath)
 
+	// LinkFromPool runs in parallel publish workers, so the cache is guarded
+	g.pathCacheMutex.Lock()
 	if g.pathCache == nil {
 		paths, md5s, err := g.internalFilelist(filepath.Join(publishedPrefix, "pool"))
 		if err != nil {
+			g.pathCacheMutex.Unlock()
 			return errors.Wrap(err, "error caching paths under prefix")
 		}
 
@@ -248,6 +255,7 @@ func (g *PublishedStorage) LinkFromPool(publishedPrefix, publishedRelPath, fileN
 	}
 
 	destinationMD5, exists := g.pathCache[relPath]
+	g.pathCacheMutex.Unlock()
 	sourceMD5 := strings.ToLower(sourceChecksums.MD5)
 
 	if exists {
@@ -261,7 +269,9 @@ func (g *PublishedStorage) LinkFromPool(publishedPrefix, publishedRelPath, fileN
 			if err != nil {
 				return errors.Wrap(err, fmt.Sprintf("error verifying MD5 for %s: %s", g, poolPath))
 			}
+			g.pathCacheMutex.Lock()
 			g.pathCache[relPath] = destinationMD5
+			g.pathCacheMutex.Unlock()
 		}
 
 		if destinationMD5 == sourceMD5 {
@@ -288,7 +298,9 @@ func (g *PublishedStorage) LinkFromPool(publishedPrefix, publishedRelPath, fileN
 		return errors.Wrap(err, fmt.Sprintf("error uploading %s to %s: %s", sourcePath, g, poolPath))
 	}
 
+	g.pathCacheMutex.Lock()
 	g.pathCache[relPath] = sourceMD5
+	g.pathCacheMutex.Unlock()
 
 	return nil
 }
