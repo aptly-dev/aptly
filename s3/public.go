@@ -50,7 +50,7 @@ type PublishedStorage struct {
 	storageClass     types.StorageClass
 	encryptionMethod types.ServerSideEncryption
 	plusWorkaround   bool
-	enableMultiDel   bool
+	disableMultiDel  bool
 	pathCache        map[string]string
 	pathCacheMutex   sync.RWMutex
 
@@ -70,7 +70,7 @@ var (
 // NewPublishedStorageRaw creates published storage from raw aws credentials
 func NewPublishedStorageRaw(
 	bucket, defaultACL, prefix, storageClass, encryptionMethod string,
-	plusWorkaround, enableMultiDel, forceVirtualHostedStyle bool,
+	plusWorkaround, disableMultiDel, forceVirtualHostedStyle bool,
 	config *aws.Config, endpoint string,
 ) (*PublishedStorage, error) {
 	var acl types.ObjectCannedACL
@@ -104,7 +104,7 @@ func NewPublishedStorageRaw(
 		storageClass:     types.StorageClass(storageClass),
 		encryptionMethod: types.ServerSideEncryption(encryptionMethod),
 		plusWorkaround:   plusWorkaround,
-		enableMultiDel:   enableMultiDel,
+		disableMultiDel:  disableMultiDel,
 	}
 
 	result.setKMSFlag()
@@ -131,7 +131,7 @@ func (storage *PublishedStorage) setKMSFlag() {
 // keys, region and bucket name
 func NewPublishedStorage(
 	accessKey, secretKey, sessionToken, region, endpoint, bucket, defaultACL, prefix, storageClass, encryptionMethod string,
-	plusWorkaround, enableMultiDel, _, forceVirtualHostedStyle, debug bool) (*PublishedStorage, error) {
+	plusWorkaround, disableMultiDel, _, forceVirtualHostedStyle, debug bool) (*PublishedStorage, error) {
 
 	opts := []func(*config.LoadOptions) error{config.WithRegion(region)}
 	if accessKey != "" {
@@ -148,7 +148,7 @@ func NewPublishedStorage(
 	}
 
 	result, err := NewPublishedStorageRaw(bucket, defaultACL, prefix, storageClass,
-		encryptionMethod, plusWorkaround, enableMultiDel, forceVirtualHostedStyle, &config, endpoint)
+		encryptionMethod, plusWorkaround, disableMultiDel, forceVirtualHostedStyle, &config, endpoint)
 
 	return result, err
 }
@@ -266,8 +266,6 @@ func (storage *PublishedStorage) Remove(path string) error {
 
 // RemoveDirs removes directory structure under public path
 func (storage *PublishedStorage) RemoveDirs(path string, _ aptly.Progress) error {
-	const page = maxDeleteObjectsPerRequest
-
 	filelist, _, err := storage.internalFilelist(path, false)
 	if err != nil {
 		if errors.Is(err, &types.NoSuchBucket{}) {
@@ -278,7 +276,7 @@ func (storage *PublishedStorage) RemoveDirs(path string, _ aptly.Progress) error
 	}
 
 	log.Debug().Msgf("S3: RemoveDirs '%s'", path)
-	if !storage.enableMultiDel {
+	if storage.disableMultiDel {
 		for i := range filelist {
 			params := &s3.DeleteObjectInput{
 				Bucket: aws.String(storage.bucket),
@@ -292,51 +290,20 @@ func (storage *PublishedStorage) RemoveDirs(path string, _ aptly.Progress) error
 			delete(storage.pathCache, filepath.Join(path, filelist[i]))
 			storage.pathCacheMutex.Unlock()
 		}
-	} else {
-		numParts := (len(filelist) + page - 1) / page
-
-		for i := 0; i < numParts; i++ {
-			var part []string
-			if i == numParts-1 {
-				part = filelist[i*page:]
-			} else {
-				part = filelist[i*page : (i+1)*page]
-			}
-
-			paths := make([]types.ObjectIdentifier, len(part))
-			for i := range part {
-				paths[i] = types.ObjectIdentifier{
-					Key: aws.String(filepath.Join(storage.prefix, path, part[i])),
-				}
-			}
-
-			quiet := true
-			params := &s3.DeleteObjectsInput{
-				Bucket: aws.String(storage.bucket),
-				Delete: &types.Delete{
-					Objects: paths,
-					Quiet:   &quiet,
-				},
-			}
-
-			_, err := storage.s3.DeleteObjects(context.TODO(), params)
-			if err != nil {
-				return fmt.Errorf("error deleting multiple paths from %s: %s", storage, err)
-			}
-			storage.pathCacheMutex.Lock()
-			for i := range part {
-				delete(storage.pathCache, filepath.Join(path, part[i]))
-			}
-			storage.pathCacheMutex.Unlock()
-		}
+		return nil
 	}
 
-	return nil
+	paths := make([]string, len(filelist))
+	for i := range filelist {
+		paths[i] = filepath.Join(path, filelist[i])
+	}
+
+	return storage.deleteObjects(paths)
 }
 
-// RemoveFiles removes multiple files under public path.
+// RemoveFiles removes multiple files under public path
 func (storage *PublishedStorage) RemoveFiles(paths []string) error {
-	if !storage.enableMultiDel {
+	if storage.disableMultiDel {
 		for _, path := range paths {
 			if err := storage.Remove(path); err != nil {
 				return err
@@ -356,6 +323,12 @@ func (storage *PublishedStorage) RemoveFiles(paths []string) error {
 		paths = expanded
 	}
 
+	return storage.deleteObjects(paths)
+}
+
+// deleteObjects removes files under public path with the S3 multi-object delete API,
+// at most maxDeleteObjectsPerRequest per request
+func (storage *PublishedStorage) deleteObjects(paths []string) error {
 	var failures []string
 	for offset := 0; offset < len(paths); offset += maxDeleteObjectsPerRequest {
 		part := paths[offset:min(offset+maxDeleteObjectsPerRequest, len(paths))]
@@ -381,6 +354,7 @@ func (storage *PublishedStorage) RemoveFiles(paths []string) error {
 			}
 			return fmt.Errorf("error deleting multiple paths from %s: %s", storage, err)
 		}
+
 		failed := make(map[string]struct{}, len(output.Errors))
 		for _, failure := range output.Errors {
 			key := aws.ToString(failure.Key)
@@ -388,6 +362,7 @@ func (storage *PublishedStorage) RemoveFiles(paths []string) error {
 			failures = append(failures, fmt.Sprintf("%s: %s: %s", key,
 				aws.ToString(failure.Code), aws.ToString(failure.Message)))
 		}
+
 		storage.pathCacheMutex.Lock()
 		for _, path := range part {
 			if _, failed := failed[filepath.Join(storage.prefix, path)]; !failed {
@@ -395,8 +370,8 @@ func (storage *PublishedStorage) RemoveFiles(paths []string) error {
 			}
 		}
 		storage.pathCacheMutex.Unlock()
-
 	}
+
 	if len(failures) != 0 {
 		return fmt.Errorf("errors deleting multiple paths from %s: %s", storage, strings.Join(failures, "; "))
 	}

@@ -34,11 +34,11 @@ func (s *PublishedStorageSuite) SetUpTest(c *C) {
 	c.Assert(err, IsNil)
 	c.Assert(s.srv, NotNil)
 
-	s.storage, err = NewPublishedStorage("aa", "bb", "", "test-1", s.srv.URL(), "test", "", "", "", "", false, true, false, false, false)
+	s.storage, err = NewPublishedStorage("aa", "bb", "", "test-1", s.srv.URL(), "test", "", "", "", "", false, false, false, false, false)
 	c.Assert(err, IsNil)
-	s.prefixedStorage, err = NewPublishedStorage("aa", "bb", "", "test-1", s.srv.URL(), "test", "", "lala", "", "", false, true, false, false, false)
+	s.prefixedStorage, err = NewPublishedStorage("aa", "bb", "", "test-1", s.srv.URL(), "test", "", "lala", "", "", false, false, false, false, false)
 	c.Assert(err, IsNil)
-	s.noSuchBucketStorage, err = NewPublishedStorage("aa", "bb", "", "test-1", s.srv.URL(), "no-bucket", "", "", "", "", false, true, false, false, false)
+	s.noSuchBucketStorage, err = NewPublishedStorage("aa", "bb", "", "test-1", s.srv.URL(), "no-bucket", "", "", "", "", false, false, false, false, false)
 	c.Assert(err, IsNil)
 
 	_, err = s.storage.s3.CreateBucket(context.TODO(), &s3.CreateBucketInput{
@@ -263,7 +263,6 @@ func (s *PublishedStorageSuite) countRequests(method, uriSubstring string) int {
 }
 
 func (s *PublishedStorageSuite) TestRemoveFilesPrefixed(c *C) {
-	s.prefixedStorage.enableMultiDel = true
 
 	s.PutFile(c, "lala/xyz", []byte("test"))
 	s.PutFile(c, "lala/abc", []byte("test"))
@@ -281,7 +280,6 @@ func (s *PublishedStorageSuite) TestRemoveFilesPrefixed(c *C) {
 }
 
 func (s *PublishedStorageSuite) TestRemoveFilesBatchesAtThousand(c *C) {
-	s.storage.enableMultiDel = true
 
 	paths := make([]string, maxDeleteObjectsPerRequest+1)
 	for i := range paths {
@@ -296,7 +294,6 @@ func (s *PublishedStorageSuite) TestRemoveFilesBatchesAtThousand(c *C) {
 }
 
 func (s *PublishedStorageSuite) TestRemoveFilesEmpty(c *C) {
-	s.storage.enableMultiDel = true
 
 	err := s.storage.RemoveFiles(nil)
 	c.Check(err, IsNil)
@@ -304,14 +301,12 @@ func (s *PublishedStorageSuite) TestRemoveFilesEmpty(c *C) {
 }
 
 func (s *PublishedStorageSuite) TestRemoveFilesNoSuchBucket(c *C) {
-	s.noSuchBucketStorage.enableMultiDel = true
 
 	err := s.noSuchBucketStorage.RemoveFiles([]string{"a"})
 	c.Check(err, IsNil)
 }
 
 func (s *PublishedStorageSuite) TestRemoveFilesRequestError(c *C) {
-	s.storage.enableMultiDel = true
 	s.srv.config.DeleteObjectsError = "multi-delete failed"
 
 	err := s.storage.RemoveFiles([]string{"a"})
@@ -319,7 +314,6 @@ func (s *PublishedStorageSuite) TestRemoveFilesRequestError(c *C) {
 }
 
 func (s *PublishedStorageSuite) TestRemoveFilesReportsAllFailuresAndInvalidatesSuccesses(c *C) {
-	s.prefixedStorage.enableMultiDel = true
 	s.srv.config.DeleteErrors = map[string]string{
 		"lala/a": "a failed",
 		"lala/c": "c failed",
@@ -337,7 +331,6 @@ func (s *PublishedStorageSuite) TestRemoveFilesReportsAllFailuresAndInvalidatesS
 }
 
 func (s *PublishedStorageSuite) TestRemoveFilesReportsFailuresAcrossBatches(c *C) {
-	s.storage.enableMultiDel = true
 	paths := make([]string, maxDeleteObjectsPerRequest+1)
 	for i := range paths {
 		paths[i] = fmt.Sprintf("file-%d", i)
@@ -353,7 +346,7 @@ func (s *PublishedStorageSuite) TestRemoveFilesReportsFailuresAcrossBatches(c *C
 }
 
 func (s *PublishedStorageSuite) TestRemoveFilesWithoutMultiDel(c *C) {
-	s.storage.enableMultiDel = false
+	s.storage.disableMultiDel = true
 
 	paths := []string{"a", "b", "c"}
 	for _, path := range paths {
@@ -373,7 +366,7 @@ func (s *PublishedStorageSuite) TestRemoveFilesWithoutMultiDel(c *C) {
 }
 
 func (s *PublishedStorageSuite) TestRemoveFilesWithoutMultiDelError(c *C) {
-	s.storage.enableMultiDel = false
+	s.storage.disableMultiDel = true
 	s.srv.config.DeleteObjectErrors = map[string]string{"a": "delete failed"}
 
 	err := s.storage.RemoveFiles([]string{"a"})
@@ -381,7 +374,6 @@ func (s *PublishedStorageSuite) TestRemoveFilesWithoutMultiDelError(c *C) {
 }
 
 func (s *PublishedStorageSuite) TestRemoveFilesPlusWorkaround(c *C) {
-	s.storage.enableMultiDel = true
 	s.storage.plusWorkaround = true
 
 	s.PutFile(c, "a/b+c", []byte("test"))
