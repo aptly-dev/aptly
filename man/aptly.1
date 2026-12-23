@@ -310,6 +310,8 @@ The legacy json configuration is still supported (and also supports comments):
     //    // Disable MultiDel (optional)
     //    // For S3\-compatible cloud storages which do not support `MultiDel` S3 API,
     //    // enable this setting (file deletion would be slower with this setting enabled)
+    //    // MultiDel is used when a published repository is dropped and when unreferenced
+    //    // pool files are cleaned up after publish update / switch
     //    "disableMultiDel": false,
 
     //    // ForceSig2 (optional)

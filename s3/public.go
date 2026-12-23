@@ -58,15 +58,19 @@ type PublishedStorage struct {
 	encryptByDefault bool
 }
 
+// Amazon S3 accepts at most 1,000 keys in a DeleteObjects request.
+const maxDeleteObjectsPerRequest = 1000
+
 // Check interface
 var (
-	_ aptly.PublishedStorage = (*PublishedStorage)(nil)
+	_ aptly.PublishedStorage            = (*PublishedStorage)(nil)
+	_ aptly.PublishedStorageBulkRemover = (*PublishedStorage)(nil)
 )
 
 // NewPublishedStorageRaw creates published storage from raw aws credentials
 func NewPublishedStorageRaw(
 	bucket, defaultACL, prefix, storageClass, encryptionMethod string,
-	plusWorkaround, disabledMultiDel, forceVirtualHostedStyle bool,
+	plusWorkaround, disableMultiDel, forceVirtualHostedStyle bool,
 	config *aws.Config, endpoint string,
 ) (*PublishedStorage, error) {
 	var acl types.ObjectCannedACL
@@ -100,7 +104,7 @@ func NewPublishedStorageRaw(
 		storageClass:     types.StorageClass(storageClass),
 		encryptionMethod: types.ServerSideEncryption(encryptionMethod),
 		plusWorkaround:   plusWorkaround,
-		disableMultiDel:  disabledMultiDel,
+		disableMultiDel:  disableMultiDel,
 	}
 
 	result.setKMSFlag()
@@ -262,8 +266,6 @@ func (storage *PublishedStorage) Remove(path string) error {
 
 // RemoveDirs removes directory structure under public path
 func (storage *PublishedStorage) RemoveDirs(path string, _ aptly.Progress) error {
-	const page = 1000
-
 	filelist, _, err := storage.internalFilelist(path, false)
 	if err != nil {
 		if errors.Is(err, &types.NoSuchBucket{}) {
@@ -288,43 +290,90 @@ func (storage *PublishedStorage) RemoveDirs(path string, _ aptly.Progress) error
 			delete(storage.pathCache, filepath.Join(path, filelist[i]))
 			storage.pathCacheMutex.Unlock()
 		}
-	} else {
-		numParts := (len(filelist) + page - 1) / page
+		return nil
+	}
 
-		for i := 0; i < numParts; i++ {
-			var part []string
-			if i == numParts-1 {
-				part = filelist[i*page:]
-			} else {
-				part = filelist[i*page : (i+1)*page]
-			}
+	paths := make([]string, len(filelist))
+	for i := range filelist {
+		paths[i] = filepath.Join(path, filelist[i])
+	}
 
-			paths := make([]types.ObjectIdentifier, len(part))
-			for i := range part {
-				paths[i] = types.ObjectIdentifier{
-					Key: aws.String(filepath.Join(storage.prefix, path, part[i])),
-				}
-			}
+	return storage.deleteObjects(paths)
+}
 
-			quiet := true
-			params := &s3.DeleteObjectsInput{
-				Bucket: aws.String(storage.bucket),
-				Delete: &types.Delete{
-					Objects: paths,
-					Quiet:   &quiet,
-				},
+// RemoveFiles removes multiple files under public path
+func (storage *PublishedStorage) RemoveFiles(paths []string) error {
+	if storage.disableMultiDel {
+		for _, path := range paths {
+			if err := storage.Remove(path); err != nil {
+				return err
 			}
-
-			_, err := storage.s3.DeleteObjects(context.TODO(), params)
-			if err != nil {
-				return fmt.Errorf("error deleting multiple paths from %s: %s", storage, err)
-			}
-			storage.pathCacheMutex.Lock()
-			for i := range part {
-				delete(storage.pathCache, filepath.Join(path, part[i]))
-			}
-			storage.pathCacheMutex.Unlock()
 		}
+		return nil
+	}
+
+	if storage.plusWorkaround {
+		expanded := make([]string, 0, len(paths))
+		for _, path := range paths {
+			expanded = append(expanded, path)
+			if strings.Contains(path, "+") {
+				expanded = append(expanded, strings.ReplaceAll(path, "+", " "))
+			}
+		}
+		paths = expanded
+	}
+
+	return storage.deleteObjects(paths)
+}
+
+// deleteObjects removes files under public path with the S3 multi-object delete API,
+// at most maxDeleteObjectsPerRequest per request
+func (storage *PublishedStorage) deleteObjects(paths []string) error {
+	var failures []string
+	for offset := 0; offset < len(paths); offset += maxDeleteObjectsPerRequest {
+		part := paths[offset:min(offset+maxDeleteObjectsPerRequest, len(paths))]
+		objects := make([]types.ObjectIdentifier, len(part))
+		for i, path := range part {
+			objects[i] = types.ObjectIdentifier{
+				Key: aws.String(filepath.Join(storage.prefix, path)),
+			}
+		}
+
+		quiet := true
+		output, err := storage.s3.DeleteObjects(context.TODO(), &s3.DeleteObjectsInput{
+			Bucket: aws.String(storage.bucket),
+			Delete: &types.Delete{
+				Objects: objects,
+				Quiet:   &quiet,
+			},
+		})
+		if err != nil {
+			var notFoundErr *smithy.GenericAPIError
+			if errors.As(err, &notFoundErr) && notFoundErr.Code == "NoSuchBucket" {
+				return nil
+			}
+			return fmt.Errorf("error deleting multiple paths from %s: %s", storage, err)
+		}
+
+		failed := make(map[string]struct{}, len(output.Errors))
+		for _, failure := range output.Errors {
+			key := aws.ToString(failure.Key)
+			failed[key] = struct{}{}
+			failures = append(failures, fmt.Sprintf("%s: %s: %s", key,
+				aws.ToString(failure.Code), aws.ToString(failure.Message)))
+		}
+
+		storage.pathCacheMutex.Lock()
+		for _, path := range part {
+			if _, failed := failed[filepath.Join(storage.prefix, path)]; !failed {
+				delete(storage.pathCache, path)
+			}
+		}
+		storage.pathCacheMutex.Unlock()
+	}
+
+	if len(failures) != 0 {
+		return fmt.Errorf("errors deleting multiple paths from %s: %s", storage, strings.Join(failures, "; "))
 	}
 
 	return nil
