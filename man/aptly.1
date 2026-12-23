@@ -201,9 +201,9 @@ The legacy json configuration is still supported (and also supports comments):
   // Do not create bz2 files
   "skipBz2Publishing": false,
 
-  // Number of index files renamed in parallel when a publish finishes
-  // (set to 1 to rename them one at a time)
-  "publishRenameConcurrency": 4,
+  // Number of parallel workers when publishing: package file uploads, index file
+  // uploads and index file renames (0 = one per CPU core, 1 = one at a time)
+  "publishConcurrency": 0,
 
 
 // Storage

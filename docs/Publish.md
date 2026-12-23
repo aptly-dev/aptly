@@ -45,9 +45,10 @@ The following environment variables tune publish and drop performance. They are 
 | --- | --- | --- |
 | `APTLY_PARALLEL_COMPONENTS` | enabled | Controls concurrent processing of publish components, for example `main`, `restricted`, `universe`, and `multiverse`. Set to `0` to disable component-level parallelism. |
 | `APTLY_PARALLEL_PACKAGES` | enabled | Controls concurrent package processing inside each component. Set to `0` to disable package-level parallelism. Package index output order is preserved. |
-| `APTLY_PARALLEL_PACKAGE_WORKERS` | number of CPU cores | Overrides the number of package workers used when `APTLY_PARALLEL_PACKAGES` is enabled. For example, set `APTLY_PARALLEL_PACKAGE_WORKERS=4` to force four package workers. |
 | `APTLY_FAST_REMOVE` | enabled | Uses external `rm -rf -- <path>` instead of Go `os.RemoveAll` for local filesystem cleanup. Set to `0` to restore Go's built-in removal path. |
 | `APTLY_ASYNC_REMOVE` | enabled | Makes local filesystem removals asynchronous. Removed paths are first renamed into `.aptly-trash/<batch-id>/`; the aptly DB is updated; physical deletion starts only after the DB update succeeds. Set to `0` to make cleanup synchronous. |
+
+The number of parallel workers (package file uploads, index file uploads and index file renames) is set by the config option `publish_concurrency` (JSON: `publishConcurrency`). The default `0` means one worker per CPU core, `1` means one at a time. It replaces the environment variable `APTLY_PARALLEL_PACKAGE_WORKERS` and the config option `publish_rename_concurrency`, which are no longer read.
 
 `APTLY_ASYNC_REMOVE` changes the operational semantics of `publish drop`: when the command returns, the published repository has already been removed from aptly metadata and moved out of the served path, but disk space may still be reclaimed in the background by `rm -rf`. If the DB update fails, staged removals are rolled back to their original paths.
 
@@ -59,9 +60,6 @@ APTLY_ASYNC_REMOVE=0 aptly publish drop noble filesystem:public:test-ubuntu
 
 # Disable publish parallelism for troubleshooting.
 APTLY_PARALLEL_COMPONENTS=0 APTLY_PARALLEL_PACKAGES=0 aptly publish snapshot ...
-
-# Override package worker count.
-APTLY_PARALLEL_PACKAGE_WORKERS=4 aptly publish snapshot ...
 
 # Use Go os.RemoveAll instead of external rm -rf.
 APTLY_ASYNC_REMOVE=0 APTLY_FAST_REMOVE=0 aptly publish drop noble filesystem:public:test-ubuntu

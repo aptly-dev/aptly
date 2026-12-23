@@ -6,7 +6,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 
@@ -558,7 +557,7 @@ func (files *indexFiles) FinalizeAll(progress aptly.Progress, signer pgp.Signer)
 	}
 
 	if len(parallelFiles) > 0 {
-		workerCount := min(max(runtime.NumCPU(), 1), len(parallelFiles))
+		workerCount := min(utils.Config.GetPublishConcurrency(), len(parallelFiles))
 		jobs := make(chan *indexFile)
 		errs := make(chan error, len(parallelFiles))
 
@@ -622,8 +621,7 @@ func (files *indexFiles) RenameFiles() error {
 		mu       sync.Mutex
 		firstErr error
 	)
-	// Below 1 the semaphore would admit nothing, so treat it as serial.
-	sem := make(chan struct{}, max(utils.Config.PublishRenameConcurrency, 1))
+	sem := make(chan struct{}, utils.Config.GetPublishConcurrency())
 
 	for _, pair := range pairs {
 		wg.Add(1)

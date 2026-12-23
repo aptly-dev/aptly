@@ -40,7 +40,7 @@
     "gpgKeys": [],
     "skipContentsPublishing": false,
     "skipBz2Publishing": false,
-    "publishRenameConcurrency": 4,
+    "publishConcurrency": 0,
     "FileSystemPublishEndpoints": {},
     "JFrogPublishEndpoints": null,
     "S3PublishEndpoints": {},
