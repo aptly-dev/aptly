@@ -52,6 +52,7 @@ type PublishedStorage struct {
 	plusWorkaround   bool
 	disableMultiDel  bool
 	pathCache        map[string]string
+	cachedPrefixes   map[string]bool
 	pathCacheMutex   sync.RWMutex
 
 	// True if the bucket encrypts objects by default.
@@ -346,23 +347,27 @@ func (storage *PublishedStorage) LinkFromPool(publishedPrefix, publishedRelPath,
 	poolPath := filepath.Join(storage.prefix, relPath)
 
 	storage.pathCacheMutex.RLock()
-	cacheNil := storage.pathCache == nil
+	cached := storage.cachedPrefixes[publishedPrefix]
 	storage.pathCacheMutex.RUnlock()
 
-	if cacheNil {
+	if !cached {
 		storage.pathCacheMutex.Lock()
-		if storage.pathCache == nil {
+		if !storage.cachedPrefixes[publishedPrefix] {
 			paths, md5s, err := storage.internalFilelist(filepath.Join(publishedPrefix, "pool"), true)
 			if err != nil {
 				storage.pathCacheMutex.Unlock()
 				return errors.Wrap(err, "error caching paths under prefix")
 			}
 
-			storage.pathCache = make(map[string]string, len(paths))
+			if storage.pathCache == nil {
+				storage.pathCache = make(map[string]string, len(paths))
+				storage.cachedPrefixes = make(map[string]bool)
+			}
 
 			for i := range paths {
 				storage.pathCache[filepath.Join(publishedPrefix, "pool", paths[i])] = md5s[i]
 			}
+			storage.cachedPrefixes[publishedPrefix] = true
 		}
 		storage.pathCacheMutex.Unlock()
 	}

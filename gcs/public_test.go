@@ -296,13 +296,36 @@ func (s *PublishedStorageSuite) TestLinkFromPool(c *C) {
 	c.Check(s.GetFile(c, "dists/jessie/non-free/installer-i386/current/images/netboot/boot.img.gz"), DeepEquals, []byte("Contents"))
 }
 
+func (s *PublishedStorageSuite) TestLinkFromPoolSecondPrefix(c *C) {
+	pool := files.NewPackagePool(c.MkDir(), false)
+	cksum := utils.ChecksumInfo{MD5: "c1df1da7a1ce305a3b60af9d5733ac1d"}
+
+	tmpFile := filepath.Join(c.MkDir(), "mars-invaders_1.03.deb")
+	c.Assert(os.WriteFile(tmpFile, []byte("Contents"), 0644), IsNil)
+	src, err := pool.Import(tmpFile, "mars-invaders_1.03.deb", &cksum, true, files.NewMockChecksumStorage())
+	c.Assert(err, IsNil)
+
+	s.PutFile(c, "second/pool/main/same.deb", []byte("Contents"))
+	s.PutFile(c, "second/pool/main/different.deb", []byte("Spam"))
+
+	c.Assert(s.storage.LinkFromPool("first", "pool/main", "a.deb", pool, src, cksum, false), IsNil)
+
+	// Existing file is not uploaded again (the missing source would fail)
+	c.Check(s.storage.LinkFromPool("second", "pool/main", "same.deb", pool, "non-existent-file", cksum, false), IsNil)
+
+	// Different file is not overwritten without force
+	err = s.storage.LinkFromPool("second", "pool/main", "different.deb", pool, src, cksum, false)
+	c.Check(err, ErrorMatches, ".*file already exists and is different.*")
+	c.Check(s.GetFile(c, "second/pool/main/different.deb"), DeepEquals, []byte("Spam"))
+}
+
 func (s *PublishedStorageSuite) TestLinkFromPoolMissingMD5(c *C) {
 	publishedPrefix := "repo"
 	publishedRelPath := "pool/main/a/aptly"
 	fileName := "pkg.deb"
 	relPath := filepath.Join(filepath.Join(publishedPrefix, publishedRelPath), fileName)
 
-	st := &PublishedStorage{pathCache: map[string]string{relPath: "0123456789abcdef0123456789abcdef"}}
+	st := &PublishedStorage{cachedPrefixes: map[string]bool{publishedPrefix: true}, pathCache: map[string]string{relPath: "0123456789abcdef0123456789abcdef"}}
 
 	err := st.LinkFromPool(publishedPrefix, publishedRelPath, fileName, nil, "", utils.ChecksumInfo{}, false)
 	c.Assert(err, NotNil)
@@ -315,7 +338,7 @@ func (s *PublishedStorageSuite) TestLinkFromPoolDifferentMD5NoForce(c *C) {
 	fileName := "pkg.deb"
 	relPath := filepath.Join(filepath.Join(publishedPrefix, publishedRelPath), fileName)
 
-	st := &PublishedStorage{pathCache: map[string]string{relPath: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+	st := &PublishedStorage{cachedPrefixes: map[string]bool{publishedPrefix: true}, pathCache: map[string]string{relPath: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
 
 	err := st.LinkFromPool(publishedPrefix, publishedRelPath, fileName, nil, "", utils.ChecksumInfo{MD5: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}, false)
 	c.Assert(err, NotNil)
@@ -328,7 +351,7 @@ func (s *PublishedStorageSuite) TestLinkFromPoolSameMD5NoUpload(c *C) {
 	fileName := "pkg.deb"
 	relPath := filepath.Join(filepath.Join(publishedPrefix, publishedRelPath), fileName)
 
-	st := &PublishedStorage{pathCache: map[string]string{relPath: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+	st := &PublishedStorage{cachedPrefixes: map[string]bool{publishedPrefix: true}, pathCache: map[string]string{relPath: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
 
 	err := st.LinkFromPool(publishedPrefix, publishedRelPath, fileName, nil, "", utils.ChecksumInfo{MD5: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}, false)
 	c.Check(err, IsNil)
