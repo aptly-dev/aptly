@@ -311,6 +311,11 @@ The legacy json configuration is still supported (and also supports comments):
         //    // which only support virtual hosted style
         //    "forceVirtualHostedStyle": false,
 
+        //    // Publish Concurrency (optional)
+        //    // Number of parallel publish workers for this endpoint, overrides the
+        //    // global publishConcurrency (0 = use the global setting)
+        //    "publishConcurrency": 0,
+
         //    // Debug (optional)
         //    // Enables detailed request/response dump for each S3 operation
         //    "debug": false
