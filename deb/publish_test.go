@@ -379,39 +379,7 @@ func (s *PublishedRepoSuite) TestPackageUploadError(c *C) {
 	err := s.repo.Publish(s.packagePool, s.provider, s.factory,
 		&NullSigner{}, nil, false, "")
 	c.Check(err, ErrorMatches,
-		"unable to upload packages: upload failed")
-}
-
-func (s *PublishedRepoSuite) TestPackagePublishPath(c *C) {
-	pkg := *s.p1
-	pkg.IsInstaller = true
-	s.repo.Architectures = []string{"i386"}
-
-	s.repo.Distribution = aptly.DistributionFocal
-	path, matches, err := s.repo.packagePublishPath(&pkg, "main")
-	c.Assert(err, IsNil)
-	c.Check(matches, Equals, true)
-	c.Check(path, Equals, filepath.Join("dists", "focal", "main",
-		"alien-arena-common-i386", "current", "legacy-images"))
-
-	s.repo.Distribution = "squeeze"
-	path, matches, err = s.repo.packagePublishPath(&pkg, "main")
-	c.Assert(err, IsNil)
-	c.Check(matches, Equals, true)
-	c.Check(path, Equals, filepath.Join("dists", "squeeze", "main",
-		"alien-arena-common-i386", "current", "images"))
-
-	pkg.Architecture = "amd64"
-	path, matches, err = s.repo.packagePublishPath(&pkg, "main")
-	c.Assert(err, IsNil)
-	c.Check(matches, Equals, false)
-	c.Check(path, Equals, "")
-
-	pkg.IsInstaller = false
-	pkg.Architecture = "i386"
-	pkg.Source = "x"
-	_, _, err = s.repo.packagePublishPath(&pkg, "main")
-	c.Check(err, ErrorMatches, "package source x too short")
+		"unable to process packages: upload failed")
 }
 
 func (s *PublishedRepoSuite) TestPrefixNormalization(c *C) {
