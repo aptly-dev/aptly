@@ -194,7 +194,8 @@ func (storage *PublishedStorage) internalCopyOrMoveBlob(src, dst string, metadat
 		return fmt.Errorf("error acquiring lease on source blob %s", src)
 	}
 	defer func() {
-		_, _ = blobLeaseClient.BreakLease(context.Background(), &lease.BlobBreakOptions{BreakPeriod: to.Ptr(int32(60))})
+		// release rather than break: a breaking lease can't be acquired again
+		_, _ = blobLeaseClient.ReleaseLease(context.Background(), nil)
 	}()
 
 	dstBlobClient := containerClient.NewBlobClient(dst)
