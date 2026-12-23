@@ -361,6 +361,20 @@ func (s *PublishedStorageSuite) TestSymLink(c *C) {
 	c.Skip("copy not available in azure test")
 }
 
+// Acquire-By-Hash copies the same index once per hash algorithm
+func (s *PublishedStorageSuite) TestHardLinkSameSourceTwice(c *C) {
+	s.PutFile(c, "a/b", []byte("test"))
+
+	err := s.storage.HardLink("a/b", "a/b.first")
+	c.Assert(err, IsNil)
+
+	err = s.storage.HardLink("a/b", "a/b.second")
+	c.Assert(err, IsNil)
+
+	c.Check(s.GetFile(c, "a/b.first"), DeepEquals, []byte("test"))
+	c.Check(s.GetFile(c, "a/b.second"), DeepEquals, []byte("test"))
+}
+
 func (s *PublishedStorageSuite) TestFileExists(c *C) {
 	s.PutFile(c, "a/b", []byte("test"))
 
