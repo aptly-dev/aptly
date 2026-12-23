@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
@@ -19,8 +20,9 @@ import (
 // PublishedStorage abstract file system with published files (actually hosted on Azure)
 type PublishedStorage struct {
 	// FIXME: unused ???? prefix    string
-	az        *azContext
-	pathCache map[string]map[string]string
+	az             *azContext
+	pathCache      map[string]map[string]string
+	pathCacheMutex sync.Mutex
 }
 
 // Check interface
@@ -119,6 +121,8 @@ func (storage *PublishedStorage) LinkFromPool(publishedPrefix, publishedRelPath,
 	prefixRelFilePath := filepath.Join(publishedPrefix, relFilePath)
 	poolPath := storage.az.blobPath(prefixRelFilePath)
 
+	// LinkFromPool runs in parallel publish workers, so the cache is guarded
+	storage.pathCacheMutex.Lock()
 	if storage.pathCache == nil {
 		storage.pathCache = make(map[string]map[string]string)
 	}
@@ -126,6 +130,7 @@ func (storage *PublishedStorage) LinkFromPool(publishedPrefix, publishedRelPath,
 	if pathCache == nil {
 		paths, md5s, err := storage.az.internalFilelist(publishedPrefix, nil)
 		if err != nil {
+			storage.pathCacheMutex.Unlock()
 			return fmt.Errorf("error caching paths under prefix: %s", err)
 		}
 
@@ -138,6 +143,7 @@ func (storage *PublishedStorage) LinkFromPool(publishedPrefix, publishedRelPath,
 	}
 
 	destinationMD5, exists := pathCache[relFilePath]
+	storage.pathCacheMutex.Unlock()
 	sourceMD5 := sourceChecksums.MD5
 
 	if exists {
@@ -162,7 +168,9 @@ func (storage *PublishedStorage) LinkFromPool(publishedPrefix, publishedRelPath,
 
 	err = storage.az.putFile(relFilePath, source, sourceMD5)
 	if err == nil {
+		storage.pathCacheMutex.Lock()
 		pathCache[relFilePath] = sourceMD5
+		storage.pathCacheMutex.Unlock()
 	} else {
 		err = errors.Wrap(err, fmt.Sprintf("error uploading %s to %s: %s", sourcePath, storage, poolPath))
 	}
