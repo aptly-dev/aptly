@@ -29,9 +29,31 @@ jobs:
           make docker-image
       - name: "Unit Tests"
         run: |
-          make docker-unit-test
+          make docker-unit-test | tee unit-test.log
           mkdir -p out/coverage
           mv unit.out out/coverage/
+
+      - name: "Unit Test Summary"
+        if: always()
+        run: |
+          test -f unit-test.log || exit 0
+          sed 's/\x1b\[[0-9;]*m//g' unit-test.log > unit-test.txt
+          {
+            echo "### Unit Tests"
+            echo ""
+            echo "* Packages ok: $(grep -c '^ok ' unit-test.txt || true), failed: $(grep -c '^FAIL[[:space:]]github.com/' unit-test.txt || true)"
+            if [ -f out/coverage/unit.out ]; then
+              echo "* Coverage (all packages): $(awk 'NR > 1 { all += $2; if ($3 > 0) hit += $2 } END { if (all) printf "%.1f%%", 100 * hit / all }' out/coverage/unit.out)"
+            fi
+            if grep -q '^\(FAIL:\|--- FAIL\)' unit-test.txt; then
+              echo ""
+              echo "Failed tests:"
+              echo ""
+              echo '```'
+              grep '^\(FAIL:\|--- FAIL\)' unit-test.txt | head -50
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: "Build Man Page"
         run: |
           make docker-man
@@ -105,7 +127,24 @@ jobs:
         run: |
           sudo mkdir -p /srv ; sudo chown runner /srv
           mkdir -p out/coverage
-          COVERAGE_DIR=$PWD/out/coverage make system-test
+          COVERAGE_DIR=$PWD/out/coverage make system-test | tee system-test.log
+
+      - name: "System Test Summary"
+        if: always()
+        run: |
+          test -f system-test.log || exit 0
+          sed 's/\x1b\[[0-9;]*m//g' system-test.log > system-test.txt
+          {
+            echo "### System Tests"
+            echo ""
+            echo "* $(grep '^TESTS:' system-test.txt | tail -1 | tr -s ' ' || echo 'no result, run aborted')"
+            if grep -q '^FAILURES' system-test.txt; then
+              echo ""
+              echo '```'
+              sed -n '/^FAILURES/,/^$/p' system-test.txt | head -50
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -139,14 +178,30 @@ jobs:
           # go install github.com/wadey/gocovmerge@v0.0.0-20160331181800-b5bfa59ec0ad
           # ~/go/bin/gocovmerge coverage/*.out > coverage.txt
           awk 'FNR==1 && NR!=1 {next} {print}' coverage/*.out > coverage.txt
+          # a block counts once, covered when any run covered it
+          total=$(awk 'NR > 1 { n[$1] = $2; if ($3 > 0) c[$1] = 1 }
+                       END { for (b in n) { all += n[b]; if (b in c) hit += n[b] }; if (all) printf "%.1f%%", 100 * hit / all }' coverage.txt)
+          {
+            echo "### Coverage"
+            echo ""
+            echo "* Unit and system tests combined: $total"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: "Upload Code Coverage"
+        id: codecov
         if: github.actor != 'dependabot[bot]'
         uses: codecov/codecov-action@v7.0.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: coverage.txt
           fail_ci_if_error: true
+
+      - name: "Codecov Summary"
+        if: always()
+        env:
+          OUTCOME: ${{ steps.codecov.outcome }}
+        run: |
+          echo "* Codecov upload: $OUTCOME (<https://app.codecov.io/gh/$GITHUB_REPOSITORY/commit/$GITHUB_SHA>)" >> "$GITHUB_STEP_SUMMARY"
 
 
   ci-debian-build:
