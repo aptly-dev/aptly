@@ -153,6 +153,7 @@ class PublishSourceUpdate3Test(BaseTest):
         "aptly publish snapshot -keyring=${files}/aptly.pub -secret-keyring=${files}/aptly.sec -distribution=maverick -component=main snap1",
     ]
     runCmd = "aptly publish source update -component=not-existent maverick snap1"
+    expectedCode = 1
     gold_processor = BaseTest.expand_environ
 
 

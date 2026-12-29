@@ -346,7 +346,7 @@ class BaseTest(object):
 
         raw_output = raw_output.decode("utf-8", errors='replace')
 
-        returncodes = [proc.returncode]
+        returncode = proc.returncode
         is_aptly_command = False
         if isinstance(command, str):
             is_aptly_command = command.startswith("aptly")
@@ -361,15 +361,16 @@ class BaseTest(object):
             if not matches:
                 raise Exception("no matches found in command output '%s'" % raw_output)
 
+            # aptly.test exits with 0 even if the command failed, the aptly exit code is in the output
             output, _, returncode = matches[0]
-            returncodes.append(int(returncode))
+            returncode = int(returncode)
         else:
             output = raw_output
 
         if expected_code is not None:
-            if expected_code not in returncodes:
+            if expected_code != returncode:
                 raise Exception("command expected to return %d, but returned %d: \n%s" % (
-                    expected_code, proc.returncode, raw_output))
+                    expected_code, returncode, raw_output))
         return output
 
     def gold_processor(self, gold):

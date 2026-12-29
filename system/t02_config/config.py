@@ -15,9 +15,13 @@ class CreateConfigTest(BaseTest):
     runCmd = "aptly mirror list"
     checkedFile = os.path.join(os.environ["HOME"], ".aptly.conf")
 
-    check = BaseTest.check_file
     gold_processor = BaseTest.expand_environ
     prepare = BaseTest.prepare_remove_all
+
+    def check(self):
+        self.check_file()
+        # the generated default config has to load
+        self.verify_match(self.get_gold("output"), self.output)
 
 
 class BadConfigTest(BaseTest):

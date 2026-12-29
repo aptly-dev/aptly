@@ -425,10 +425,10 @@ jfrog_publish_endpoints:
     #     password: password
     #     api_key: api_key
     #     access_token: access_token
-    # Use Artifactory's server-side copy API when package_pool_storage is also
-    # JFrog-backed at the same Artifactory URL. Defaults to false. Credentials
-    # need read access to the pool repository and deploy access to this repository.
-    server_side_copy: false
+    #     # Use Artifactory's server-side copy API when package_pool_storage is also
+    #     # JFrog-backed at the same Artifactory URL. Defaults to false. Credentials
+    #     # need read access to the pool repository and deploy access to this repository.
+    #     server_side_copy: false
 
 # Package Pool
 #

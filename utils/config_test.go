@@ -38,6 +38,15 @@ func (s *ConfigSuite) TestLoadConfig(c *C) {
 	c.Check(defaults.UploadRetries, Equals, 0)
 }
 
+func (s *ConfigSuite) TestLoadDefaultConfigFile(c *C) {
+	// the shipped default config has to load as is
+	s.config = ConfigStructure{}
+
+	err := LoadConfig(filepath.Join("..", "debian", "aptly.conf"), &s.config)
+	c.Assert(err, IsNil)
+	c.Check(s.config.JFrogPublishRoots, HasLen, 0)
+}
+
 func (s *ConfigSuite) TestDefaultJFrogLogLevel(c *C) {
 	c.Check(Config.JFrogLogLevel, Equals, "info")
 }
