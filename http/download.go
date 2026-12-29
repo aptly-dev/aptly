@@ -84,7 +84,7 @@ func NewDownloaderWithJfrogAuth(downLimit int64, maxTries int, progress aptly.Pr
 
 func (downloader *downloaderImpl) checkRedirect(req *http.Request, _ []*http.Request) error {
 	if downloader.progress != nil {
-		downloader.progress.Printf("Following redirect to %s...\n", req.URL)
+		downloader.progress.Printf("Following redirect to %s...\n", req.URL.Redacted())
 	}
 
 	return nil
@@ -116,7 +116,7 @@ func (downloader *downloaderImpl) GetLength(ctx context.Context, url string) (in
 	}
 
 	if err != nil {
-		return -1, errors.Wrap(err, url)
+		return -1, errors.Wrap(err, redactURL(url))
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -128,7 +128,7 @@ func (downloader *downloaderImpl) GetLength(ctx context.Context, url string) (in
 		if resp.StatusCode == 200 && resp.ContentLength == -1 {
 			return 0, nil
 		}
-		return -1, fmt.Errorf("could not determine length of %s", url)
+		return -1, fmt.Errorf("could not determine length of %s", redactURL(url))
 	}
 
 	return resp.ContentLength, nil
@@ -185,7 +185,7 @@ func (downloader *downloaderImpl) newRequest(ctx context.Context, method, url st
 	req, err := http.NewRequest(method, url, nil)
 
 	if err != nil {
-		return nil, errors.Wrap(err, url)
+		return nil, errors.Wrap(err, redactURL(url))
 	}
 	req.Close = true
 	req = req.WithContext(ctx)
@@ -219,7 +219,7 @@ func (downloader *downloaderImpl) DownloadWithChecksum(ctx context.Context, url 
 	expected *utils.ChecksumInfo, ignoreMismatch bool) error {
 
 	if downloader.progress != nil {
-		downloader.progress.Printf("Downloading: %s\n", url)
+		downloader.progress.Printf("Downloading: %s\n", redactURL(url))
 		defer downloader.progress.Flush()
 	}
 	req, err := downloader.newRequest(ctx, "GET", url)
@@ -264,7 +264,7 @@ func (downloader *downloaderImpl) DownloadWithChecksum(ctx context.Context, url 
 	err = os.Rename(temppath, destination)
 	if err != nil {
 		_ = os.Remove(temppath)
-		return errors.Wrap(err, url)
+		return errors.Wrap(err, redactURL(url))
 	}
 
 	return nil
@@ -273,7 +273,7 @@ func (downloader *downloaderImpl) DownloadWithChecksum(ctx context.Context, url 
 func (downloader *downloaderImpl) download(req *http.Request, url, destination string, expected *utils.ChecksumInfo, ignoreMismatch bool) (string, error) {
 	resp, err := downloader.client.Do(req)
 	if err != nil {
-		return "", errors.Wrap(err, url)
+		return "", errors.Wrap(err, redactURL(url))
 	}
 	if resp.Body != nil {
 		defer func() {
@@ -287,14 +287,14 @@ func (downloader *downloaderImpl) download(req *http.Request, url, destination s
 
 	err = os.MkdirAll(filepath.Dir(destination), 0777)
 	if err != nil {
-		return "", errors.Wrap(err, url)
+		return "", errors.Wrap(err, redactURL(url))
 	}
 
 	temppath := destination + ".down"
 
 	outfile, err := os.Create(temppath)
 	if err != nil {
-		return "", errors.Wrap(err, url)
+		return "", errors.Wrap(err, redactURL(url))
 	}
 	defer func() {
 		_ = outfile.Close()
@@ -312,22 +312,22 @@ func (downloader *downloaderImpl) download(req *http.Request, url, destination s
 	_, err = io.Copy(w, resp.Body)
 	if err != nil {
 		_ = os.Remove(temppath)
-		return "", errors.Wrap(err, url)
+		return "", errors.Wrap(err, redactURL(url))
 	}
 
 	if expected != nil {
 		actual := checksummer.Sum()
 
 		if actual.Size != expected.Size {
-			err = fmt.Errorf("%s: size check mismatch %d != %d", url, actual.Size, expected.Size)
+			err = fmt.Errorf("%s: size check mismatch %d != %d", redactURL(url), actual.Size, expected.Size)
 		} else if expected.MD5 != "" && actual.MD5 != expected.MD5 {
-			err = fmt.Errorf("%s: md5 hash mismatch %#v != %#v", url, actual.MD5, expected.MD5)
+			err = fmt.Errorf("%s: md5 hash mismatch %#v != %#v", redactURL(url), actual.MD5, expected.MD5)
 		} else if expected.SHA1 != "" && actual.SHA1 != expected.SHA1 {
-			err = fmt.Errorf("%s: sha1 hash mismatch %#v != %#v", url, actual.SHA1, expected.SHA1)
+			err = fmt.Errorf("%s: sha1 hash mismatch %#v != %#v", redactURL(url), actual.SHA1, expected.SHA1)
 		} else if expected.SHA256 != "" && actual.SHA256 != expected.SHA256 {
-			err = fmt.Errorf("%s: sha256 hash mismatch %#v != %#v", url, actual.SHA256, expected.SHA256)
+			err = fmt.Errorf("%s: sha256 hash mismatch %#v != %#v", redactURL(url), actual.SHA256, expected.SHA256)
 		} else if expected.SHA512 != "" && actual.SHA512 != expected.SHA512 {
-			err = fmt.Errorf("%s: sha512 hash mismatch %#v != %#v", url, actual.SHA512, expected.SHA512)
+			err = fmt.Errorf("%s: sha512 hash mismatch %#v != %#v", redactURL(url), actual.SHA512, expected.SHA512)
 		}
 
 		if err != nil {

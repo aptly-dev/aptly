@@ -63,11 +63,11 @@ func (d *GrabDownloader) DownloadWithChecksum(ctx context.Context, url string, d
 			// no tries left, do not wait for nothing
 			break
 		}
-		d.log("Error (retrying, %d tries left): %s while fetching %s\n", maxTries, err, url)
+		d.log("Error (retrying, %d tries left): %s while fetching %s\n", maxTries, err, redactURL(url))
 		time.Sleep(delay)
 	}
 	if err != nil {
-		d.log("Download Error: %s while fetching %s\n", err, url)
+		d.log("Download Error: %s while fetching %s\n", err, redactURL(url))
 	}
 	return err
 }
@@ -114,12 +114,12 @@ func (d *GrabDownloader) maybeSetupChecksum(req *grab.Request, expected *utils.C
 }
 
 func (d *GrabDownloader) download(_ context.Context, url string, destination string, expected *utils.ChecksumInfo, ignoreMismatch bool) error {
-	d.log("Downloading: %s\n", url)
+	d.log("Downloading: %s\n", redactURL(url))
 
 	req, err := grab.NewRequest(destination, url)
 	if err != nil {
 		d.log("Error creating new request: %v\n", err)
-		return errors.Wrap(err, url)
+		return errors.Wrap(err, redactURL(url))
 	}
 	if d.downLimit > 0 {
 		req.RateLimiter = rate.NewLimiter(rate.Limit(d.downLimit), int(d.downLimit))
@@ -128,7 +128,7 @@ func (d *GrabDownloader) download(_ context.Context, url string, destination str
 	err = d.maybeSetupChecksum(req, expected)
 	if err != nil {
 		d.log("Error setting up checksum: %v\n", err)
-		return errors.Wrap(err, url)
+		return errors.Wrap(err, redactURL(url))
 	}
 
 	resp := d.client.Do(req)
@@ -146,7 +146,7 @@ func (d *GrabDownloader) download(_ context.Context, url string, destination str
 	// 	}
 	err = resp.Err()
 	if err != nil && err == grab.ErrBadChecksum && ignoreMismatch {
-		fmt.Printf("Ignoring checksum mismatch for %s\n", url)
+		fmt.Printf("Ignoring checksum mismatch for %s\n", redactURL(url))
 		return nil
 	}
 	return err
@@ -167,7 +167,7 @@ func (d *GrabDownloader) GetLength(_ context.Context, url string) (int64, error)
 	}
 
 	if resp.ContentLength < 0 {
-		return -1, fmt.Errorf("could not determine length of %s", url)
+		return -1, fmt.Errorf("could not determine length of %s", redactURL(url))
 	}
 
 	return resp.ContentLength, nil
