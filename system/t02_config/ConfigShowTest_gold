@@ -2,6 +2,7 @@
     "rootDir": "${HOME}/.aptly",
     "logLevel": "debug",
     "logFormat": "default",
+    "jfrogLogLevel": "info",
     "databaseOpenAttempts": 10,
     "architectures": [],
     "acquireByHashAlgorithms": [
@@ -33,7 +34,9 @@
     "downloadConcurrency": 4,
     "downloadSpeedLimit": 0,
     "downloadRetries": 5,
+    "uploadRetries": 0,
     "downloadSourcePackages": false,
+    "jfrogRemoteAuthHosts": null,
     "gpgProvider": "gpg",
     "gpgDisableSign": false,
     "gpgDisableVerify": false,

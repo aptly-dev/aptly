@@ -18,6 +18,7 @@ type ConfigStructure struct { // nolint: maligned
 	RootDir              string   `json:"rootDir"                       yaml:"root_dir"`
 	LogLevel             string   `json:"logLevel"                      yaml:"log_level"`
 	LogFormat            string   `json:"logFormat"                     yaml:"log_format"`
+	JFrogLogLevel        string   `json:"jfrogLogLevel,omitempty"       yaml:"jfrog_log_level,omitempty"`
 	DatabaseOpenAttempts int      `json:"databaseOpenAttempts"          yaml:"database_open_attempts"`
 	Architectures        []string `json:"architectures"                 yaml:"architectures"`
 	// Hash algorithms to write Acquire-By-Hash entries for. Each one costs a
@@ -50,11 +51,13 @@ type ConfigStructure struct { // nolint: maligned
 	DatabaseBackend DBConfig `json:"databaseBackend"               yaml:"database_backend"`
 
 	// Mirroring
-	Downloader             string `json:"downloader"                    yaml:"downloader"`
-	DownloadConcurrency    int    `json:"downloadConcurrency"           yaml:"download_concurrency"`
-	DownloadLimit          int64  `json:"downloadSpeedLimit"            yaml:"download_limit"`
-	DownloadRetries        int    `json:"downloadRetries"               yaml:"download_retries"`
-	DownloadSourcePackages bool   `json:"downloadSourcePackages"        yaml:"download_sourcepackages"`
+	Downloader             string   `json:"downloader"                    yaml:"downloader"`
+	DownloadConcurrency    int      `json:"downloadConcurrency"           yaml:"download_concurrency"`
+	DownloadLimit          int64    `json:"downloadSpeedLimit"            yaml:"download_limit"`
+	DownloadRetries        int      `json:"downloadRetries"               yaml:"download_retries"`
+	UploadRetries          int      `json:"uploadRetries"                 yaml:"upload_retries"`
+	DownloadSourcePackages bool     `json:"downloadSourcePackages"        yaml:"download_sourcepackages"`
+	JFrogRemoteAuthHosts   []string `json:"jfrogRemoteAuthHosts"        yaml:"jfrog_remote_auth_hosts"`
 
 	// Signing
 	GpgProvider      string   `json:"gpgProvider"                   yaml:"gpg_provider"`
@@ -88,13 +91,25 @@ type LocalPoolStorage struct {
 	Path string `json:"path,omitempty"  yaml:"path,omitempty"`
 }
 
+type JFrogPoolStorage struct {
+	Repository  string `json:"repository"                 yaml:"repository"`
+	URL         string `json:"url"                        yaml:"url"`
+	User        string `json:"user"                       yaml:"user"`
+	Password    string `json:"password"                   yaml:"password"`
+	APIKey      string `json:"apiKey"                     yaml:"api_key"`
+	AccessToken string `json:"accessToken"                yaml:"access_token"`
+	Prefix      string `json:"prefix"                     yaml:"prefix"`
+}
+
 type PackagePoolStorage struct {
 	Local *LocalPoolStorage
 	Azure *AzureEndpoint
 	S3    *S3PublishRoot
+	JFrog *JFrogPoolStorage
 }
 
 var AZURE = "azure"
+var JFROG = "jfrog"
 var LOCAL = "local"
 var S3 = "s3"
 
@@ -109,14 +124,29 @@ func (pool *PackagePoolStorage) UnmarshalJSON(data []byte) error {
 
 	switch discriminator.Type {
 	case AZURE:
+		pool.Local = nil
+		pool.S3 = nil
+		pool.JFrog = nil
 		pool.Azure = &AzureEndpoint{}
 		return json.Unmarshal(data, &pool.Azure)
 	case S3:
+		pool.Local = nil
+		pool.Azure = nil
+		pool.JFrog = nil
 		pool.S3 = &S3PublishRoot{}
 		return json.Unmarshal(data, &pool.S3)
+	case JFROG:
+		pool.Local = nil
+		pool.Azure = nil
+		pool.S3 = nil
+		pool.JFrog = &JFrogPoolStorage{}
+		return json.Unmarshal(data, pool.JFrog)
 	case LOCAL, "":
+		pool.Azure = nil
+		pool.S3 = nil
+		pool.JFrog = nil
 		pool.Local = &LocalPoolStorage{}
-		return json.Unmarshal(data, &pool.Local)
+		return json.Unmarshal(data, pool.Local)
 	default:
 		return fmt.Errorf("unknown pool storage type: %s", discriminator.Type)
 	}
@@ -132,14 +162,29 @@ func (pool *PackagePoolStorage) UnmarshalYAML(unmarshal func(interface{}) error)
 
 	switch discriminator.Type {
 	case AZURE:
+		pool.Local = nil
+		pool.S3 = nil
+		pool.JFrog = nil
 		pool.Azure = &AzureEndpoint{}
 		return unmarshal(&pool.Azure)
 	case S3:
+		pool.Local = nil
+		pool.Azure = nil
+		pool.JFrog = nil
 		pool.S3 = &S3PublishRoot{}
 		return unmarshal(&pool.S3)
+	case JFROG:
+		pool.Local = nil
+		pool.Azure = nil
+		pool.S3 = nil
+		pool.JFrog = &JFrogPoolStorage{}
+		return unmarshal(pool.JFrog)
 	case LOCAL, "":
+		pool.Azure = nil
+		pool.S3 = nil
+		pool.JFrog = nil
 		pool.Local = &LocalPoolStorage{}
-		return unmarshal(&pool.Local)
+		return unmarshal(pool.Local)
 	default:
 		return fmt.Errorf("unknown pool storage type: %s", discriminator.Type)
 	}
@@ -158,6 +203,12 @@ func (pool *PackagePoolStorage) MarshalJSON() ([]byte, error) {
 			Type string `json:"type"`
 			*AzureEndpoint
 		}{AZURE, pool.Azure})
+
+	case pool.JFrog != nil:
+		return json.Marshal(struct {
+			Type string `json:"type"`
+			*JFrogPoolStorage
+		}{JFROG, pool.JFrog})
 
 	case pool.Local != nil && pool.Local.Path != "":
 		return json.Marshal(struct {
@@ -184,6 +235,12 @@ func (pool PackagePoolStorage) MarshalYAML() (interface{}, error) {
 			*AzureEndpoint `yaml:",inline"`
 		}{AZURE, pool.Azure}, nil
 
+	case pool.JFrog != nil:
+		return struct {
+			Type              string `yaml:"type"`
+			*JFrogPoolStorage `yaml:",inline"`
+		}{JFROG, pool.JFrog}, nil
+
 	case pool.Local != nil && pool.Local.Path != "":
 		return struct {
 			Type              string `yaml:"type"`
@@ -205,15 +262,16 @@ type FileSystemPublishRoot struct {
 // S3PublishRoot describes single S3 publishing entry point
 
 type JFrogPublishRoot struct {
-	Repository      string `json:"repository"                 yaml:"repository"`
-	URL             string `json:"url"                        yaml:"url"`
-	User            string `json:"user"                       yaml:"user"`
-	Password        string `json:"password"                   yaml:"password"`
-	APIKey          string `json:"apiKey"                     yaml:"api_key"`
-	AccessToken     string `json:"accessToken"                yaml:"access_token"`
-	Prefix          string `json:"prefix"                     yaml:"prefix"`
-	PlusWorkaround  bool   `json:"plusWorkaround"             yaml:"plus_workaround"`
-	Debug           bool   `json:"debug"                      yaml:"debug"`
+	Repository     string `json:"repository"                 yaml:"repository"`
+	URL            string `json:"url"                        yaml:"url"`
+	User           string `json:"user"                       yaml:"user"`
+	Password       string `json:"password"                   yaml:"password"`
+	APIKey         string `json:"apiKey"                     yaml:"api_key"`
+	AccessToken    string `json:"accessToken"                yaml:"access_token"`
+	Prefix         string `json:"prefix"                     yaml:"prefix"`
+	PlusWorkaround bool   `json:"plusWorkaround"             yaml:"plus_workaround"`
+	ServerSideCopy bool   `json:"serverSideCopy"             yaml:"server_side_copy"`
+	Debug          bool   `json:"debug"                      yaml:"debug"`
 }
 
 type S3PublishRoot struct {
@@ -308,6 +366,7 @@ var Config = ConfigStructure{
 	EnableMetricsEndpoint:  false,
 	LogLevel:               "info",
 	LogFormat:              "default",
+	JFrogLogLevel:          "info",
 	ServeInAPIMode:         false,
 	EnableSwaggerEndpoint:  false,
 }

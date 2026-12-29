@@ -3,10 +3,13 @@ package jfrog
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/aptly-dev/aptly/aptly"
@@ -15,6 +18,7 @@ import (
 	"github.com/jfrog/jfrog-client-go/artifactory/services"
 	jfrogutils "github.com/jfrog/jfrog-client-go/artifactory/services/utils"
 	"github.com/jfrog/jfrog-client-go/utils/io/content"
+	jfroglog "github.com/jfrog/jfrog-client-go/utils/log"
 	. "gopkg.in/check.v1"
 )
 
@@ -28,6 +32,9 @@ type fakeJFrogManager struct {
 
 	uploadParams []services.UploadParams
 	uploadErr    error
+	uploadCount  int
+	uploadFailed int
+	uploadSet    bool
 
 	deleteParams      []services.DeleteParams
 	getPathsToDelete  *content.ContentReader
@@ -37,13 +44,25 @@ type fakeJFrogManager struct {
 
 	searchParams []services.SearchParams
 	searchReader *content.ContentReader
+	searchQueue  []*content.ContentReader
 	searchErr    error
+
+	downloadParams    []services.DownloadParams
+	downloadErr       error
+	downloadContent   []byte
+	downloadFailed    int
+	downloadCount     int
+	downloadCountSet  bool
+	downloadSkipWrite bool
 
 	moveParams []services.MoveCopyParams
 	moveErr    error
 
 	copyParams []services.MoveCopyParams
 	copyErr    error
+	copyCount  int
+	copyFailed int
+	copySet    bool
 
 	itemProps    *jfrogutils.ItemProperties
 	itemPropsErr error
@@ -51,7 +70,12 @@ type fakeJFrogManager struct {
 
 func (m *fakeJFrogManager) UploadFiles(_ artifactory.UploadServiceOptions, params ...services.UploadParams) (int, int, error) {
 	m.uploadParams = append(m.uploadParams, params...)
-	return len(params), 0, m.uploadErr
+	uploaded := len(params)
+	if m.uploadSet {
+		uploaded = m.uploadCount
+	}
+
+	return uploaded, m.uploadFailed, m.uploadErr
 }
 
 func (m *fakeJFrogManager) GetPathsToDelete(params services.DeleteParams) (*content.ContentReader, error) {
@@ -75,10 +99,63 @@ func (m *fakeJFrogManager) SearchFiles(params services.SearchParams) (*content.C
 	if m.searchErr != nil {
 		return nil, m.searchErr
 	}
+	if len(m.searchQueue) > 0 {
+		reader := m.searchQueue[0]
+		m.searchQueue = m.searchQueue[1:]
+		return reader, nil
+	}
 	if m.searchReader != nil {
 		return m.searchReader, nil
 	}
 	return content.NewEmptyContentReader("results"), nil
+}
+
+func (m *fakeJFrogManager) DownloadFiles(params ...services.DownloadParams) (int, int, error) {
+	m.downloadParams = append(m.downloadParams, params...)
+
+	data := m.downloadContent
+	if data == nil {
+		data = []byte("downloaded-bytes")
+	}
+
+	downloadedCount := len(params)
+	if m.downloadCountSet {
+		downloadedCount = m.downloadCount
+	}
+
+	for _, p := range params {
+		target := strings.TrimSpace(p.Target)
+		if target == "" {
+			return 0, len(params), errors.New("download target is empty")
+		}
+
+		writePath := target
+		if strings.HasSuffix(target, "/") || strings.HasSuffix(target, "\\") {
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return 0, len(params), err
+			}
+			writePath = filepath.Join(target, path.Base(p.Pattern))
+		} else {
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return 0, len(params), err
+			}
+		}
+
+		if !m.downloadSkipWrite {
+			if err := os.WriteFile(writePath, data, 0o644); err != nil {
+				return 0, len(params), err
+			}
+		}
+	}
+
+	if m.downloadErr != nil {
+		return 0, m.downloadFailed, m.downloadErr
+	}
+	if m.downloadFailed > 0 {
+		return downloadedCount, m.downloadFailed, nil
+	}
+
+	return downloadedCount, 0, nil
 }
 
 func (m *fakeJFrogManager) Move(params ...services.MoveCopyParams) (int, int, error) {
@@ -88,7 +165,11 @@ func (m *fakeJFrogManager) Move(params ...services.MoveCopyParams) (int, int, er
 
 func (m *fakeJFrogManager) Copy(params ...services.MoveCopyParams) (int, int, error) {
 	m.copyParams = append(m.copyParams, params...)
-	return len(params), 0, m.copyErr
+	copied := len(params)
+	if m.copySet {
+		copied = m.copyCount
+	}
+	return copied, m.copyFailed, m.copyErr
 }
 
 func (m *fakeJFrogManager) GetItemProps(_ string) (*jfrogutils.ItemProperties, error) {
@@ -199,6 +280,11 @@ func createReader(c *C, results []jfrogutils.ResultItem) *content.ContentReader 
 	return content.NewContentReader(filePath, "results")
 }
 
+func createMalformedReader(c *C) *content.ContentReader {
+	filePath := filepath.Join(c.MkDir(), "missing-results.json")
+	return content.NewContentReader(filePath, "results")
+}
+
 type PublishedStorageSuite struct {
 	manager *fakeJFrogManager
 	storage *PublishedStorage
@@ -278,7 +364,7 @@ func (s *PublishedStorageSuite) TestRemoveDirsDelegatesToRemove(c *C) {
 func (s *PublishedStorageSuite) TestLinkFromPoolDelegatesToPutFile(c *C) {
 	err := s.storage.LinkFromPool("", "pool/main/p", "pkg.deb", nil, "/tmp/source.deb", aptly_utils.ChecksumInfo{}, false)
 	c.Assert(err, IsNil)
-	c.Assert(s.manager.uploadParams[0].Target, Equals, filepath.Join("repo", "prefix", "pool/main/p", "pkg.deb"))
+	c.Assert(s.manager.uploadParams[0].Target, Equals, path.Join("repo", "prefix", "pool/main/p", "pkg.deb"))
 }
 
 func (s *PublishedStorageSuite) TestLinkFromPoolUsesLocalPoolFullPath(c *C) {
@@ -304,6 +390,101 @@ func (s *PublishedStorageSuite) TestLinkFromPoolCopiesFromRemotePool(c *C) {
 	c.Assert(os.IsNotExist(statErr), Equals, true)
 }
 
+func (s *PublishedStorageSuite) TestLinkFromMatchingJFrogPoolUsesServerSideCopy(c *C) {
+	s.storage.url = normalizeArtifactoryURL(" https://artifactory.example/artifactory/ ")
+	s.storage.serverSideCopy = true
+	s.storage.plusWorkaround = true
+	pool := &PackagePool{
+		readManager:  &fakeJFrogManager{},
+		writeManager: &fakeJFrogManager{},
+		repository:   "pool-repo",
+		prefix:       "pool-prefix",
+		url:          normalizeArtifactoryURL("https://artifactory.example/artifactory"),
+		openFn: func(string) (aptly.ReadSeekerCloser, error) {
+			return nil, errors.New("copy path must not open the pool")
+		},
+	}
+
+	err := s.storage.LinkFromPool("pool", "main/a+b", "pkg+test.deb", pool, "aa/bb/package+source.deb", aptly_utils.ChecksumInfo{}, false)
+	c.Assert(err, IsNil)
+	c.Assert(s.manager.copyParams, HasLen, 1)
+	c.Assert(s.manager.copyParams[0].Pattern, Equals, path.Join("pool-repo", "pool-prefix", "aa/bb/package%2Bsource.deb"))
+	c.Assert(s.manager.copyParams[0].Target, Equals, path.Join("repo", "prefix", "pool", "main/a%2Bb", "pkg%2Btest.deb"))
+	c.Assert(s.manager.copyParams[0].Flat, Equals, true)
+	c.Assert(s.manager.uploadParams, HasLen, 0)
+}
+
+func (s *PublishedStorageSuite) TestLinkFromDifferentJFrogServerFallsBackToUpload(c *C) {
+	s.storage.url = normalizeArtifactoryURL("https://publish.example/artifactory")
+	s.storage.serverSideCopy = true
+	pool := &PackagePool{
+		readManager:  &fakeJFrogManager{},
+		writeManager: &fakeJFrogManager{},
+		repository:   "pool-repo",
+		prefix:       "pool-prefix",
+		url:          normalizeArtifactoryURL("https://pool.example/artifactory"),
+	}
+
+	err := s.storage.LinkFromPool("pool", "main", "pkg.deb", pool, "aa/bb/package.deb", aptly_utils.ChecksumInfo{}, false)
+	c.Assert(err, IsNil)
+	c.Assert(s.manager.copyParams, HasLen, 0)
+	c.Assert(s.manager.uploadParams, HasLen, 1)
+}
+
+func (s *PublishedStorageSuite) TestLinkFromJFrogPoolWithCopyDisabledFallsBackToUpload(c *C) {
+	s.storage.url = normalizeArtifactoryURL("https://artifactory.example/artifactory")
+	pool := &PackagePool{
+		readManager:  &fakeJFrogManager{},
+		writeManager: &fakeJFrogManager{},
+		repository:   "pool-repo",
+		prefix:       "pool-prefix",
+		url:          normalizeArtifactoryURL("https://artifactory.example/artifactory"),
+	}
+
+	err := s.storage.LinkFromPool("pool", "main", "pkg.deb", pool, "aa/bb/package.deb", aptly_utils.ChecksumInfo{}, false)
+	c.Assert(err, IsNil)
+	c.Assert(s.manager.copyParams, HasLen, 0)
+	c.Assert(s.manager.uploadParams, HasLen, 1)
+}
+
+func (s *PublishedStorageSuite) TestLinkFromMatchingJFrogPoolPropagatesCopyFailure(c *C) {
+	s.storage.url = normalizeArtifactoryURL("https://artifactory.example/artifactory")
+	s.storage.serverSideCopy = true
+	s.manager.copySet = true
+	s.manager.copyCount = 0
+	s.manager.copyFailed = 1
+	pool := &PackagePool{
+		readManager:  &fakeJFrogManager{},
+		writeManager: &fakeJFrogManager{},
+		repository:   "pool-repo",
+		prefix:       "pool-prefix",
+		url:          normalizeArtifactoryURL("https://artifactory.example/artifactory"),
+	}
+
+	err := s.storage.LinkFromPool("pool", "main", "pkg.deb", pool, "aa/bb/package.deb", aptly_utils.ChecksumInfo{}, false)
+	c.Assert(err, ErrorMatches, `.*pool-repo.*/aa/bb/package.deb.*repo.*/pool/main/pkg.deb.*`)
+	c.Assert(s.manager.uploadParams, HasLen, 0)
+}
+
+func (s *PublishedStorageSuite) TestLinkFromMatchingJFrogPoolPropagatesCopyError(c *C) {
+	s.storage.url = normalizeArtifactoryURL("https://artifactory.example/artifactory")
+	s.storage.serverSideCopy = true
+	s.manager.copyErr = errors.New("copy failed")
+	pool := &PackagePool{
+		readManager:  &fakeJFrogManager{},
+		writeManager: &fakeJFrogManager{},
+		repository:   "pool-repo",
+		prefix:       "pool-prefix",
+		url:          normalizeArtifactoryURL("https://artifactory.example/artifactory"),
+	}
+
+	err := s.storage.LinkFromPool("pool", "main", "pkg.deb", pool, "aa/bb/package.deb", aptly_utils.ChecksumInfo{}, false)
+	c.Assert(err, NotNil)
+	c.Assert(strings.Contains(err.Error(), path.Join("pool-repo", "pool-prefix", "aa/bb/package.deb")), Equals, true)
+	c.Assert(strings.Contains(err.Error(), path.Join("repo", "prefix", "pool", "main", "pkg.deb")), Equals, true)
+	c.Assert(s.manager.uploadParams, HasLen, 0)
+}
+
 func (s *PublishedStorageSuite) TestFilelist(c *C) {
 	s.manager.searchReader = createReader(c, []jfrogutils.ResultItem{
 		{Path: "repo/prefix/pool/main/a", Name: "a.deb", Actual_Md5: "m1"},
@@ -312,31 +493,112 @@ func (s *PublishedStorageSuite) TestFilelist(c *C) {
 
 	list, err := s.storage.Filelist("pool/main")
 	c.Assert(err, IsNil)
-	c.Assert(list, DeepEquals, []string{"pool/main/a/a.deb", "pool/main/b/b.deb"})
-	c.Assert(s.manager.searchParams[0].Pattern, Equals, filepath.Join("repo", "prefix", "pool/main", "*"))
+	c.Assert(list, DeepEquals, []string{"a/a.deb", "b/b.deb"})
+	c.Assert(s.manager.searchParams[0].Pattern, Equals, path.Join("repo", "prefix", "pool/main", "*"))
+}
+
+func (s *PublishedStorageSuite) TestFilelistRelativePaths(c *C) {
+	for _, test := range []struct {
+		name          string
+		storagePrefix string
+		queryPrefix   string
+		result        jfrogutils.ResultItem
+		want          string
+		pattern       string
+	}{
+		{"standard AQL", "prefix", "pool/main", jfrogutils.ResultItem{Repo: "repo", Path: "prefix/pool/main/a", Name: "a.deb"}, "a/a.deb", "repo/prefix/pool/main/*"},
+		{"nested publication", "prefix", "nested/publication/pool/main", jfrogutils.ResultItem{Repo: "repo", Path: "prefix/nested/publication/pool/main/a", Name: "a.deb"}, "a/a.deb", "repo/prefix/nested/publication/pool/main/*"},
+		{"no storage prefix", "", "nested/pool/main", jfrogutils.ResultItem{Repo: "repo", Path: "nested/pool/main/a", Name: "a.deb"}, "a/a.deb", "repo/nested/pool/main/*"},
+		{"legacy without storage prefix", "", "pool/main", jfrogutils.ResultItem{Path: "repo/pool/main/a", Name: "a.deb"}, "a/a.deb", "repo/pool/main/*"},
+		{"repository root", "", "", jfrogutils.ResultItem{Repo: "repo", Path: ".", Name: "a.deb"}, "a.deb", "repo/*"},
+		{"literal plus without workaround", "prefix", "pool/main", jfrogutils.ResultItem{Repo: "repo", Path: "prefix/pool/main", Name: "a%2Bb.deb"}, "a%2Bb.deb", "repo/prefix/pool/main/*"},
+	} {
+		c.Log(test.name)
+		s.storage.prefix = test.storagePrefix
+		s.manager.searchReader = createReader(c, []jfrogutils.ResultItem{test.result})
+		list, err := s.storage.Filelist(test.queryPrefix)
+		c.Assert(err, IsNil)
+		c.Assert(list, DeepEquals, []string{test.want})
+		c.Assert(s.manager.searchParams[len(s.manager.searchParams)-1].Pattern, Equals, test.pattern)
+	}
+}
+
+func (s *PublishedStorageSuite) TestFilelistRejectsOutsidePrefix(c *C) {
+	for _, result := range []jfrogutils.ResultItem{
+		{Repo: "repo", Path: "prefix/pool/main-other", Name: "a.deb"},
+		{Repo: "repo", Path: "prefix/other", Name: "a.deb"},
+		{Repo: "other-repo", Path: "prefix/pool/main", Name: "a.deb"},
+		{Path: "repo/prefix/pool/main-other", Name: "a.deb"},
+		{Repo: "repo", Path: "prefix/pool/main", Name: "../a.deb"},
+	} {
+		c.Logf("result: %+v", result)
+		s.manager.searchReader = createReader(c, []jfrogutils.ResultItem{
+			{Repo: "repo", Path: "prefix/pool/main", Name: "valid.deb"},
+			result,
+		})
+		list, err := s.storage.Filelist("pool/main")
+		c.Assert(err, ErrorMatches, `.*outside.*`)
+		c.Assert(list, HasLen, 0)
+	}
 }
 
 func (s *PublishedStorageSuite) TestFilelistPlusWorkaroundAndSearchError(c *C) {
 	s.storage.plusWorkaround = true
+	s.storage.prefix = "pre+fix"
 	s.manager.searchReader = createReader(c, []jfrogutils.ResultItem{
-		{Path: "repo/prefix/pool/main", Name: "a%2Bb.deb", Actual_Md5: "m1"},
+		{Repo: "repo", Path: "pre%2Bfix/nested%2Bpublication/pool/main/a%2Bb", Name: "a%2Bb.deb", Actual_Md5: "m1"},
+		{Path: "repo/pre%2Bfix/nested%2Bpublication/pool/main", Name: "legacy%2Bname.deb"},
 	})
 
-	list, err := s.storage.Filelist("pool/main")
+	list, err := s.storage.Filelist("nested+publication/pool/main")
 	c.Assert(err, IsNil)
-	c.Assert(list, DeepEquals, []string{"pool/main/a+b.deb"})
+	c.Assert(list, DeepEquals, []string{"a+b/a+b.deb", "legacy+name.deb"})
+	c.Assert(s.manager.searchParams[0].Pattern, Equals, "repo/pre%2Bfix/nested%2Bpublication/pool/main/*")
 
 	s.manager.searchErr = errors.New("search failed")
 	_, err = s.storage.Filelist("pool/main")
 	c.Assert(err, ErrorMatches, "search failed")
 }
 
+func (s *PublishedStorageSuite) TestFilelistEmpty(c *C) {
+	for _, reader := range []*content.ContentReader{
+		content.NewEmptyContentReader("results"),
+		createReader(c, []jfrogutils.ResultItem{}),
+	} {
+		s.manager.searchReader = reader
+		list, err := s.storage.Filelist("pool/main")
+		c.Assert(err, IsNil)
+		c.Assert(list, HasLen, 0)
+	}
+}
+
+func (s *PublishedStorageSuite) TestFilelistMalformedReader(c *C) {
+	s.manager.searchReader = createMalformedReader(c)
+	list, err := s.storage.Filelist("pool/main")
+	c.Assert(err, NotNil)
+	c.Assert(list, HasLen, 0)
+}
+
+func (s *PublishedStorageSuite) TestFilelistPartialReaderErrors(c *C) {
+	for _, data := range []string{
+		`{"results":[{"repo":"repo","path":"prefix/pool/main","name":"valid.deb"},{"name":`,
+		`{"results":[{"repo":"repo","path":"prefix/pool/main","name":"valid.deb"},{"name":42}]}`,
+	} {
+		filePath := filepath.Join(c.MkDir(), "partial-results.json")
+		c.Assert(os.WriteFile(filePath, []byte(data), 0o644), IsNil)
+		s.manager.searchReader = content.NewContentReader(filePath, "results")
+		list, err := s.storage.Filelist("pool/main")
+		c.Check(err, NotNil)
+		c.Check(list, HasLen, 0)
+	}
+}
+
 func (s *PublishedStorageSuite) TestRenameFile(c *C) {
 	err := s.storage.RenameFile("old+name", "new+name")
 	c.Assert(err, IsNil)
 	c.Assert(len(s.manager.moveParams), Equals, 1)
-	c.Assert(s.manager.moveParams[0].Pattern, Equals, filepath.Join("repo", "prefix", "old+name"))
-	c.Assert(s.manager.moveParams[0].Target, Equals, filepath.Join("repo", "prefix", "new+name"))
+	c.Assert(s.manager.moveParams[0].Pattern, Equals, path.Join("repo", "prefix", "old+name"))
+	c.Assert(s.manager.moveParams[0].Target, Equals, path.Join("repo", "prefix", "new+name"))
 	c.Assert(s.manager.moveParams[0].Flat, Equals, true)
 }
 
@@ -345,16 +607,16 @@ func (s *PublishedStorageSuite) TestRenameFilePlusWorkaroundAndError(c *C) {
 	s.manager.moveErr = errors.New("move failed")
 	err := s.storage.RenameFile("old+name", "new+name")
 	c.Assert(err, ErrorMatches, "move failed")
-	c.Assert(s.manager.moveParams[0].Pattern, Equals, filepath.Join("repo", "prefix", "old%2Bname"))
-	c.Assert(s.manager.moveParams[0].Target, Equals, filepath.Join("repo", "prefix", "new%2Bname"))
+	c.Assert(s.manager.moveParams[0].Pattern, Equals, path.Join("repo", "prefix", "old%2Bname"))
+	c.Assert(s.manager.moveParams[0].Target, Equals, path.Join("repo", "prefix", "new%2Bname"))
 }
 
 func (s *PublishedStorageSuite) TestSymLinkAndHardLink(c *C) {
 	err := s.storage.SymLink("src+name", "dst+name")
 	c.Assert(err, IsNil)
 	c.Assert(len(s.manager.copyParams), Equals, 1)
-	c.Assert(s.manager.copyParams[0].Pattern, Equals, filepath.Join("repo", "prefix", "src+name"))
-	c.Assert(s.manager.copyParams[0].Target, Equals, filepath.Join("repo", "prefix", "dst+name"))
+	c.Assert(s.manager.copyParams[0].Pattern, Equals, path.Join("repo", "prefix", "src+name"))
+	c.Assert(s.manager.copyParams[0].Target, Equals, path.Join("repo", "prefix", "dst+name"))
 	c.Assert(s.manager.copyParams[0].Flat, Equals, true)
 	targetProps := s.manager.copyParams[0].TargetProps.ToMap()
 	c.Assert(targetProps["SymLink"], DeepEquals, []string{"src+name"})
@@ -370,8 +632,27 @@ func (s *PublishedStorageSuite) TestSymLinkPlusWorkaroundAndError(c *C) {
 
 	err := s.storage.SymLink("src+name", "dst+name")
 	c.Assert(err, ErrorMatches, "copy failed")
-	c.Assert(s.manager.copyParams[0].Pattern, Equals, filepath.Join("repo", "prefix", "src%2Bname"))
-	c.Assert(s.manager.copyParams[0].Target, Equals, filepath.Join("repo", "prefix", "dst%2Bname"))
+	c.Assert(s.manager.copyParams[0].Pattern, Equals, path.Join("repo", "prefix", "src%2Bname"))
+	c.Assert(s.manager.copyParams[0].Target, Equals, path.Join("repo", "prefix", "dst%2Bname"))
+}
+
+func (s *PublishedStorageSuite) TestSymLinkRejectsUnexpectedCopyCounts(c *C) {
+	for _, test := range []struct {
+		name   string
+		copied int
+		failed int
+	}{
+		{name: "partial copy", copied: 0, failed: 0},
+		{name: "failed copy", copied: 0, failed: 1},
+	} {
+		c.Log(test.name)
+		s.manager.copySet = true
+		s.manager.copyCount = test.copied
+		s.manager.copyFailed = test.failed
+
+		err := s.storage.SymLink("src", "dst")
+		c.Assert(err, ErrorMatches, `.*repo/prefix/src.*repo/prefix/dst.*`)
+	}
 }
 
 func (s *PublishedStorageSuite) TestFileExists(c *C) {
@@ -379,7 +660,7 @@ func (s *PublishedStorageSuite) TestFileExists(c *C) {
 	ok, err := s.storage.FileExists("pool/x")
 	c.Assert(err, IsNil)
 	c.Assert(ok, Equals, true)
-	c.Assert(s.manager.searchParams[0].Pattern, Equals, filepath.Join("repo", "prefix", "pool/x"))
+	c.Assert(s.manager.searchParams[0].Pattern, Equals, path.Join("repo", "prefix", "pool/x"))
 
 	s.manager.searchReader = content.NewEmptyContentReader("results")
 	ok, err = s.storage.FileExists("pool/y")
@@ -393,7 +674,7 @@ func (s *PublishedStorageSuite) TestFileExistsSearchErrorAndPlusWorkaround(c *C)
 	ok, err := s.storage.FileExists("pool/a+b")
 	c.Assert(ok, Equals, false)
 	c.Assert(err, ErrorMatches, "search failed")
-	c.Assert(s.manager.searchParams[0].Pattern, Equals, filepath.Join("repo", "prefix", "pool/a%2Bb"))
+	c.Assert(s.manager.searchParams[0].Pattern, Equals, path.Join("repo", "prefix", "pool/a%2Bb"))
 }
 
 func (s *PublishedStorageSuite) TestReadLink(c *C) {
@@ -434,33 +715,88 @@ func (s *PublishedStorageSuite) TestCreatePublishedStorageConfig(c *C) {
 	}))
 	defer server.Close()
 
-	withUserPassword, err := createPublishedStorageConfig(server.URL, "user", "password", "", "")
+	withUserPassword, err := createJFrogConfig(server.URL, "user", "password", "", "", 0)
 	c.Assert(err, IsNil)
 
 	withUserPasswordDetails := withUserPassword.GetServiceDetails()
 	c.Assert(withUserPasswordDetails, NotNil)
 	c.Assert(withUserPasswordDetails.GetUser(), Equals, "user")
 
-	withAPIKey, err := createPublishedStorageConfig(server.URL, "", "", "api-123", "")
+	withAPIKey, err := createJFrogConfig(server.URL, "", "", "api-123", "", 0)
 	c.Assert(err, IsNil)
 
 	withAPIKeyDetails := withAPIKey.GetServiceDetails()
 	c.Assert(withAPIKeyDetails, NotNil)
 	c.Assert(withAPIKeyDetails.GetApiKey(), Equals, "api-123")
 
-	withAccessToken, err := createPublishedStorageConfig(server.URL, "", "", "", "token")
+	withAccessToken, err := createJFrogConfig(server.URL, "", "", "", "token", 0)
 	c.Assert(err, IsNil)
 
 	withAccessTokenDetails := withAccessToken.GetServiceDetails()
 	c.Assert(withAccessTokenDetails, NotNil)
 	c.Assert(withAccessTokenDetails.GetAccessToken(), Equals, "token")
 
-	withUserPasswordFromEnv, err := createPublishedStorageConfig(server.URL, "", "password", "", "")
+	withUserPasswordFromEnv, err := createJFrogConfig(server.URL, "", "password", "", "", 0)
 	c.Assert(err, IsNil)
 
 	withUserPasswordFromEnvDetails := withUserPasswordFromEnv.GetServiceDetails()
 	c.Assert(withUserPasswordFromEnvDetails, NotNil)
 	c.Assert(withUserPasswordFromEnvDetails.GetUser(), Equals, "userfromenv")
+}
+
+func (s *PublishedStorageSuite) TestCreatePublishedStorageConfigRequiresCredentials(c *C) {
+	_, err := createJFrogConfig("https://example.jfrog.local/artifactory", "", "", "", "", 0)
+	c.Assert(err, ErrorMatches, "jfrog credentials are required: .*")
+}
+
+func (s *PublishedStorageSuite) TestCreateJFrogConfigUsesExplicitRetries(c *C) {
+	serviceConfig, err := createJFrogConfig("https://example.jfrog.io/artifactory", "user", "password", "", "", 0)
+	c.Assert(err, IsNil)
+	c.Check(serviceConfig.GetHttpRetries(), Equals, 0)
+
+	serviceConfig, err = createJFrogConfig("https://example.jfrog.io/artifactory", "user", "password", "", "", 4)
+	c.Assert(err, IsNil)
+	c.Check(serviceConfig.GetHttpRetries(), Equals, 4)
+}
+
+func TestSetupJFrogLoggerLevels(t *testing.T) {
+	previousLogger := jfroglog.GetLogger()
+	defer jfroglog.SetLogger(previousLogger)
+
+	tests := []struct {
+		level    string
+		expected jfroglog.LevelType
+	}{
+		{level: "error", expected: jfroglog.ERROR},
+		{level: "warn", expected: jfroglog.WARN},
+		{level: "info", expected: jfroglog.INFO},
+		{level: "debug", expected: jfroglog.DEBUG},
+		{level: "verbose", expected: jfroglog.VERBOSE},
+		{level: "", expected: jfroglog.INFO},
+	}
+	for _, tt := range tests {
+		if err := SetupJFrogLogger(tt.level); err != nil {
+			t.Fatalf("SetupJFrogLogger(%q) returned error: %v", tt.level, err)
+		}
+		logger, ok := jfroglog.GetLogger().(*jfroglog.JfrogLogger)
+		if !ok {
+			t.Fatalf("logger for level %q has type %T", tt.level, jfroglog.GetLogger())
+		}
+		if logger.GetLogLevel() != tt.expected {
+			t.Errorf("logger level for %q = %v, want %v", tt.level, logger.GetLogLevel(), tt.expected)
+		}
+		if logger.ErrorLog.Writer() == io.Discard {
+			t.Errorf("logger for level %q should still write errors", tt.level)
+		}
+	}
+
+	previous := jfroglog.GetLogger()
+	if err := SetupJFrogLogger("not-a-level"); err == nil {
+		t.Fatal("invalid log level was accepted")
+	}
+	if jfroglog.GetLogger() != previous {
+		t.Fatal("invalid log level changed the configured logger")
+	}
 }
 
 func (s *PublishedStorageSuite) TestNewPublishedStorageRaw(c *C) {
@@ -469,16 +805,16 @@ func (s *PublishedStorageSuite) TestNewPublishedStorageRaw(c *C) {
 	}))
 	defer server.Close()
 
-	withUserPassword, err := NewPublishedStorageRaw("repo", server.URL, "user", "password", "", "", "prefix", true, false)
+	withUserPassword, err := NewPublishedStorageRaw("repo", server.URL, "user", "password", "", "", "prefix", true, false, 0)
 	c.Assert(err, IsNil)
 	c.Assert(withUserPassword, NotNil)
 	c.Assert(withUserPassword.String(), Equals, "jfrog:repo:prefix")
 
-	withAPIKey, err := NewPublishedStorageRaw("repo", server.URL, "", "", "api-key", "", "prefix", false, false)
+	withAPIKey, err := NewPublishedStorageRaw("repo", server.URL, "", "", "api-key", "", "prefix", false, false, 0)
 	c.Assert(err, IsNil)
 	c.Assert(withAPIKey, NotNil)
 
-	withToken, err := NewPublishedStorageRaw("repo", server.URL, "", "", "", "token", "prefix", false, false)
+	withToken, err := NewPublishedStorageRaw("repo", server.URL, "", "", "", "token", "prefix", false, false, 0)
 	c.Assert(err, IsNil)
 	c.Assert(withToken, NotNil)
 }
@@ -486,7 +822,7 @@ func (s *PublishedStorageSuite) TestNewPublishedStorageRaw(c *C) {
 func (s *PublishedStorageSuite) TestNewPublishedStorageRawManagerError(c *C) {
 	// An SSH URL causes artifactory.New() to fail (no SSH key configured),
 	// exercising the error return on lines 59-61.
-	_, err := NewPublishedStorageRaw("repo", "ssh://example.local/artifactory", "", "", "", "", "", false, false)
+	_, err := NewPublishedStorageRaw("repo", "ssh://example.local/artifactory", "", "", "", "token", "", false, false, 0)
 	c.Assert(err, ErrorMatches, "error creating jfrog manager: .*")
 }
 
@@ -502,7 +838,7 @@ func (s *PublishedStorageSuite) TestNewPublishedStorage(c *C) {
 		AccessToken:    "token",
 		Prefix:         "pref",
 		PlusWorkaround: true,
-	})
+	}, 0)
 	c.Assert(err, IsNil)
 	c.Assert(storage, NotNil)
 	c.Assert(storage.String(), Equals, "jfrog:repo:pref")

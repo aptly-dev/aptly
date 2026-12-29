@@ -774,12 +774,7 @@ func apiMirrorsUpdate(c *gin.Context) {
 			if pp, ok := context.PackagePool().(aptly.LocalPackagePool); ok {
 				entry.TempDownPath, e = pp.GenerateTempPath(entry.File.Filename)
 			} else {
-				var file *os.File
-				file, e = os.CreateTemp("", entry.File.Filename)
-				if e == nil {
-					entry.TempDownPath = file.Name()
-					_ = file.Close()
-				}
+				entry.TempDownPath, e = utils.CreateTempPath(entry.File.Filename)
 			}
 			if e != nil {
 				pushError(e)
