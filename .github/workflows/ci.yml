@@ -66,49 +66,57 @@ jobs:
     steps:
       - name: "Checkout Repository"
         uses: actions/checkout@v7
-
-      - name: "Read Go Version"
-        run: |
-          echo "GOVER=$(sed -n 's/^go \(.*\)/\1/p' go.mod)" >> $GITHUB_OUTPUT
-        id: goversion
-
-      - name: "Setup Go"
-        uses: actions/setup-go@v7
         with:
-          go-version: ${{ steps.goversion.outputs.GOVER }}
+          # fetch the whole repo for `git describe` to work
+          fetch-depth: 0
 
-      - name: "Create VERSION file"
-        run: |
-          make -s version | tr -d '\n' > VERSION
+      - name: "Log in to GitHub Container Registry"
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: "Install and initialize swagger"
+      - name: "Docker Image"
         run: |
-          go install github.com/swaggo/swag/cmd/swag@latest
-          swag init -q --propertyStrategy pascalcase --markdownFiles docs
+          docker pull "$CI_IMAGE"
+          docker tag "$CI_IMAGE" aptly-dev
 
       - name: "golangci-lint"
-        uses: golangci/golangci-lint-action@v9
-        with:
-          version: v2.12.2
-          args: --timeout=10m --output.text.path=stdout --output.tab.path=lint-report.txt
+        run: |
+          make docker-lint | tee lint.log
+
+      - name: "flake8"
+        if: always()
+        run: |
+          make docker-flake8 | tee flake8.log
 
       - name: "Lint Summary"
         if: always()
         run: |
+          finding=':[0-9]+:[0-9]+: '
           {
             echo "### Lint"
             echo ""
-            if [ ! -f lint-report.txt ]; then
-              echo "* No result, golangci-lint did not run"
-            elif [ ! -s lint-report.txt ]; then
-              echo "* golangci-lint: no findings"
-            else
-              echo "* golangci-lint: $(wc -l < lint-report.txt) findings"
-              echo ""
-              echo '```'
-              head -50 lint-report.txt
-              echo '```'
-            fi
+            for tool in golangci-lint flake8; do
+              log=lint.log
+              [ "$tool" = flake8 ] && log=flake8.log
+              if [ ! -f "$log" ]; then
+                echo "* $tool: no result, did not run"
+                continue
+              fi
+              sed 's/\x1b\[[0-9;]*m//g; s/\r$//' "$log" > "$log.txt"
+              n=$(grep -cE "$finding" "$log.txt" || true)
+              if [ "$n" -eq 0 ]; then
+                echo "* $tool: no findings"
+              else
+                echo "* $tool: $n findings"
+                echo ""
+                echo '```'
+                grep -E "$finding" "$log.txt" | head -50
+                echo '```'
+              fi
+            done
           } >> "$GITHUB_STEP_SUMMARY"
 
   unit-test:
@@ -234,10 +242,6 @@ jobs:
         run: |
           docker pull "$CI_IMAGE"
           docker tag "$CI_IMAGE" aptly-dev
-
-      - name: "Run flake8"
-        run: |
-          make docker-flake8
 
       - name: "Run System Tests"
         env:
