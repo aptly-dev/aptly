@@ -11,6 +11,7 @@ import (
 	"github.com/aptly-dev/aptly/pgp"
 	"github.com/aptly-dev/aptly/utils"
 	"github.com/gin-gonic/gin"
+	"github.com/rs/zerolog/log"
 )
 
 type gpgKeyInfo struct {
@@ -139,7 +140,7 @@ func apiGPGAddKey(c *gin.Context) {
 	// gpg command (e.g. when GpgKeyID and GpgKeyArmor is set).
 	// there is no error handling for such as gpg will do this for us
 	cmd := exec.Command(gpg, args...)
-	fmt.Printf("running %s %s\n", gpg, strings.Join(args, " "))
+	log.Debug().Msgf("running %s %s", gpg, strings.Join(args, " "))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		c.JSON(400, string(out))
@@ -251,7 +252,7 @@ func apiGPGDeleteKey(c *gin.Context) {
 	args = append(args, "--delete-keys", b.GpgKeyID)
 
 	cmd := exec.Command(gpg, args...)
-	fmt.Printf("running %s %s\n", gpg, strings.Join(args, " "))
+	log.Debug().Msgf("running %s %s", gpg, strings.Join(args, " "))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		AbortWithJSONError(c, 400, fmt.Errorf("failed to delete key: %s", string(out)))
