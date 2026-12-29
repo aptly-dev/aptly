@@ -30,3 +30,16 @@ ADD system/t13_etcd/install-etcd.sh /src/
 RUN /src/install-etcd.sh
 RUN rm -rf /src
 RUN npm install -g azurite
+
+# Go module cache with the modules of aptly, golangci-lint and swag (GOMODCACHE in system/docker-wrapper).
+# Only downloaded and unpacked, nothing is built here.
+ARG GOLANGCI_LINT_VERSION
+COPY go.mod go.sum /tmp/gomod/
+RUN export GOMODCACHE=/var/lib/gomodcache GOFLAGS=-modcacherw GOPATH=/tmp/gopath && \
+    cd /tmp/gomod && go mod download all && \
+    mkdir /tmp/tools && cd /tmp/tools && go mod init tools && \
+    go get github.com/swaggo/swag/cmd/swag@latest \
+        github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$GOLANGCI_LINT_VERSION && \
+    go mod download all && \
+    chmod -R a+rwX /var/lib/gomodcache && \
+    rm -rf /tmp/gomod /tmp/tools /tmp/gopath

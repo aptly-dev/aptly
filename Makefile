@@ -180,10 +180,10 @@ binaries: prepare swagger man-build  ## Build binary releases (FreeBSD, macOS, L
 	rm -rf "$$path"
 
 docker-image:  ## Build aptly-dev docker image
-	@docker build -f docker/ci.Dockerfile . -t aptly-dev
+	@docker build -f docker/ci.Dockerfile --build-arg GOLANGCI_LINT_VERSION=$(strip $(GOLANGCI_LINT_VERSION)) . -t aptly-dev
 
 docker-image-no-cache:  ## Build aptly-dev docker image (no cache)
-	@docker build --no-cache -f docker/ci.Dockerfile . -t aptly-dev
+	@docker build --no-cache -f docker/ci.Dockerfile --build-arg GOLANGCI_LINT_VERSION=$(strip $(GOLANGCI_LINT_VERSION)) . -t aptly-dev
 
 docker-build:  ## Build aptly in docker container
 	@$(DOCKER_RUN) -t aptly-dev /work/src/system/docker-wrapper build
