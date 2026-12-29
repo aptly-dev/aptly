@@ -1858,7 +1858,10 @@ func (collection *PublishedRepoCollection) listReferencedFilesByComponent(prefix
 						_ = packageList.ForEach(func(p *Package) error {
 							poolDir, err := p.PoolDirectory()
 							if err != nil {
-								return err
+								if progress != nil {
+									progress.ColoredPrintf("@y[!]@| @!skipping package %q: %s@|", p.String(), err)
+								}
+								return nil
 							}
 
 							for _, f := range p.Files() {
@@ -1996,7 +1999,10 @@ func (collection *PublishedRepoCollection) cleanupPrefixComponentFiles(published
 			_ = packageList.ForEach(func(p *Package) error {
 				poolDir, err := p.PoolDirectory()
 				if err != nil {
-					return err
+					if progress != nil {
+						progress.ColoredPrintf("@y[!]@| @!skipping package %q: %s@|", p.String(), err)
+					}
+					return nil
 				}
 
 				for _, file := range p.Files() {
