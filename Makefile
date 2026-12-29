@@ -180,10 +180,10 @@ binaries: prepare swagger man-build  ## Build binary releases (FreeBSD, macOS, L
 	rm -rf "$$path"
 
 docker-image:  ## Build aptly-dev docker image
-	@docker build -f system/Dockerfile . -t aptly-dev
+	@docker build -f docker/ci.Dockerfile . -t aptly-dev
 
 docker-image-no-cache:  ## Build aptly-dev docker image (no cache)
-	@docker build --no-cache -f system/Dockerfile . -t aptly-dev
+	@docker build --no-cache -f docker/ci.Dockerfile . -t aptly-dev
 
 docker-build:  ## Build aptly in docker container
 	@$(DOCKER_RUN) -t aptly-dev /work/src/system/docker-wrapper build
@@ -203,7 +203,7 @@ docker-unit-test:  ## Run unit tests in docker container (add TEST=regex to spec
 		test TEST=$(TEST) \
 		azurite-stop
 
-docker-system-test:  ## Run system tests in docker container (add TEST=t04_mirror or TEST=UpdateMirror26Test to run only specific tests)
+docker-system-test:  ## Run system tests in docker container (add TEST=t04_mirror or TEST=UpdateMirror26Test to run only specific tests, DOCKER_COVERAGE_DIR=out/coverage to keep coverage in the checkout)
 	@$(DOCKER_RUN) -t aptly-dev /work/src/system/docker-wrapper \
 		azurite-start \
 		AZURE_STORAGE_ENDPOINT=http://127.0.0.1:10000/devstoreaccount1 \
@@ -211,8 +211,19 @@ docker-system-test:  ## Run system tests in docker container (add TEST=t04_mirro
 		AZURE_STORAGE_ACCESS_KEY="Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==" \
 		AWS_ACCESS_KEY_ID=$(AWS_ACCESS_KEY_ID) \
 		AWS_SECRET_ACCESS_KEY=$(AWS_SECRET_ACCESS_KEY) \
+		JFROG_URL=$(JFROG_URL) \
+		JFROG_USERNAME=$(JFROG_USERNAME) \
+		JFROG_PASSWORD=$(JFROG_PASSWORD) \
+		NO_FTP_ACCESS=$(NO_FTP_ACCESS) \
+		$(if $(DOCKER_COVERAGE_DIR),COVERAGE_DIR=/work/src/$(DOCKER_COVERAGE_DIR)) \
 		system-test TEST=$(TEST) CAPTURE=$(CAPTURE) COVERAGE_SKIP=$(COVERAGE_SKIP) \
 		azurite-stop
+
+docker-flake8:  ## Run flake8 on system test python files in docker container
+	@$(DOCKER_RUN) -t aptly-dev /work/src/system/docker-wrapper flake8
+
+docker-bench:  ## Run benchmark in docker container
+	@$(DOCKER_RUN) -t aptly-dev /work/src/system/docker-wrapper bench
 
 docker-serve:  ## Run development server (auto recompiling) on http://localhost:3142
 	@$(DOCKER_RUN) -it -p 3142:3142 -v /tmp/cache-go-aptly:/var/lib/aptly/.cache/go-build aptly-dev /work/src/system/docker-wrapper serve || true
