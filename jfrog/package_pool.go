@@ -361,12 +361,12 @@ func (pool *PackagePool) Remove(relPath string) (int64, error) {
 
 func (pool *PackagePool) buildPoolPath(filename string, checksums *utils.ChecksumInfo) (string, error) {
 	basename := path.Base(filename)
-	if basename == "." || basename == "/" {
+	if basename == "." || basename == ".." || basename == "/" {
 		return "", fmt.Errorf("filename %s is invalid", filename)
 	}
 
 	hash := checksums.SHA256
-	if len(hash) < 32 {
+	if len(hash) < 32 || !utils.IsHex(hash[0:32]) {
 		return "", fmt.Errorf("unable to compute pool location for filename %v, SHA256 is missing", basename)
 	}
 
