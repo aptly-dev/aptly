@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
@@ -95,7 +94,6 @@ func (az *azContext) internalFilelist(prefix string, progress aptly.Progress) (p
 
 		}
 		if progress != nil {
-			time.Sleep(time.Duration(500) * time.Millisecond)
 			progress.AddBar(len(page.Segment.BlobItems))
 		}
 	}
