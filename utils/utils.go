@@ -40,6 +40,24 @@ func CreateTempPath(filename string) (string, error) {
 	return file.Name(), nil
 }
 
+// ValidateCommandArg checks a user supplied value which is passed as argument to an external command
+// (no shell is involved): it must not be empty, must not start with '-' (would be taken as option)
+// and must not contain control characters
+func ValidateCommandArg(name, value string) error {
+	if value == "" {
+		return fmt.Errorf("%s must not be empty", name)
+	}
+	if strings.HasPrefix(value, "-") {
+		return fmt.Errorf("%s must not start with '-': %q", name, value)
+	}
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("%s must not contain control characters: %q", name, value)
+		}
+	}
+	return nil
+}
+
 // SanitizePath removes leading '/', remove '..', '$' and '`'
 func SanitizePath(path string) (result string) {
 	result = strings.Replace(path, "..", "", -1)

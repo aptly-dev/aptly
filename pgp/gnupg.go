@@ -2,7 +2,6 @@ package pgp
 
 import (
 	"bufio"
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -27,6 +26,12 @@ type GpgSigner struct {
 	keyring, secretKeyring     string
 	passphrase, passphraseFile string
 	batch                      bool
+	out                        Output
+}
+
+// SetOutput sets where messages and gpg output go, default is stdout/stderr
+func (g *GpgSigner) SetOutput(out Output) {
+	g.out = out
 }
 
 // SetBatch control --no-tty flag to gpg
@@ -124,28 +129,26 @@ func (g *GpgSigner) Init() error {
 
 // DetachedSign signs file with detached signature in ASCII format
 func (g *GpgSigner) DetachedSign(source string, destination string) error {
-	fmt.Printf("Signing file '%s' with gpg, please enter your passphrase when prompted:\n", filepath.Base(source))
+	outputOrDefault(g.out).Printf("Signing file '%s' with gpg, please enter your passphrase when prompted:\n", filepath.Base(source))
 
 	args := []string{"-o", destination, "--digest-algo", "SHA256", "--armor", "--yes"}
 	args = append(args, g.gpgArgs()...)
 	args = append(args, "--detach-sign", source)
 	cmd := exec.Command(g.gpg, args...)
 	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
+	cmd.Stdout, cmd.Stderr = outputWriters(g.out)
 	return cmd.Run()
 }
 
 // ClearSign clear-signs the file
 func (g *GpgSigner) ClearSign(source string, destination string) error {
-	fmt.Printf("Clearsigning file '%s' with gpg, please enter your passphrase when prompted:\n", filepath.Base(source))
+	outputOrDefault(g.out).Printf("Clearsigning file '%s' with gpg, please enter your passphrase when prompted:\n", filepath.Base(source))
 	args := []string{"-o", destination, "--digest-algo", "SHA256", "--yes"}
 	args = append(args, g.gpgArgs()...)
 	args = append(args, "--clearsign", source)
 	cmd := exec.Command(g.gpg, args...)
 	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
+	cmd.Stdout, cmd.Stderr = outputWriters(g.out)
 	return cmd.Run()
 }
 
@@ -155,6 +158,12 @@ type GpgVerifier struct {
 	gpgv     string
 	version  GPGVersion
 	keyRings []string
+	out      Output
+}
+
+// SetOutput sets where messages and gpgv output go, default is stdout/stderr
+func (g *GpgVerifier) SetOutput(out Output) {
+	g.out = out
 }
 
 // NewGpgVerifier creates a new gpg verifier
@@ -182,10 +191,10 @@ func (g *GpgVerifier) InitKeyring(verbose bool) error {
 		// using default keyring
 		output, err := exec.Command(g.gpg, "--no-default-keyring", "--no-auto-check-trustdb", "--keyring", "trustedkeys.gpg", "--list-keys").Output()
 		if err == nil && len(output) == 0 {
-			fmt.Printf("\nLooks like your keyring with trusted keys is empty. You might consider importing some keys.\n")
-			fmt.Printf("If you're running Debian or Ubuntu, it's a good idea to import current archive keys by running:\n\n")
-			fmt.Printf("  gpg --no-default-keyring --keyring /usr/share/keyrings/debian-archive-keyring.gpg --export | gpg --no-default-keyring --keyring trustedkeys.gpg --import\n")
-			fmt.Printf("\n(for Ubuntu, use /usr/share/keyrings/ubuntu-archive-keyring.gpg)\n\n")
+			outputOrDefault(g.out).Printf("\nLooks like your keyring with trusted keys is empty. You might consider importing some keys.\n")
+			outputOrDefault(g.out).Printf("If you're running Debian or Ubuntu, it's a good idea to import current archive keys by running:\n\n")
+			outputOrDefault(g.out).Printf("  gpg --no-default-keyring --keyring /usr/share/keyrings/debian-archive-keyring.gpg --export | gpg --no-default-keyring --keyring trustedkeys.gpg --import\n")
+			outputOrDefault(g.out).Printf("\n(for Ubuntu, use /usr/share/keyrings/ubuntu-archive-keyring.gpg)\n\n")
 		}
 	}
 
@@ -275,9 +284,8 @@ func (g *GpgVerifier) runGpgv(args []string, context string, showKeyTip bool) (*
 		return nil, err
 	}
 
-	buffer := &bytes.Buffer{}
-
-	_, err = io.Copy(io.MultiWriter(os.Stderr, buffer), stderr)
+	_, stderrOut := outputWriters(g.out)
+	_, err = io.Copy(stderrOut, stderr)
 	if err != nil {
 		return nil, err
 	}
@@ -366,7 +374,7 @@ func (g *GpgVerifier) runGpgv(args []string, context string, showKeyTip bool) (*
 		}
 
 		if showKeyTip && len(g.keyRings) == 0 && len(result.MissingKeys) > 0 {
-			fmt.Printf("\nLooks like some keys are missing in your trusted keyring, you may consider importing them from keyserver:\n\n")
+			outputOrDefault(g.out).Printf("\nLooks like some keys are missing in your trusted keyring, you may consider importing them from keyserver:\n\n")
 
 			keys := make([]string, len(result.MissingKeys))
 
@@ -374,11 +382,11 @@ func (g *GpgVerifier) runGpgv(args []string, context string, showKeyTip bool) (*
 				keys[i] = string(result.MissingKeys[i])
 			}
 
-			fmt.Printf("gpg --no-default-keyring --keyring trustedkeys.gpg --keyserver keyserver.ubuntu.com --recv-keys %s\n\n",
+			outputOrDefault(g.out).Printf("gpg --no-default-keyring --keyring trustedkeys.gpg --keyserver keyserver.ubuntu.com --recv-keys %s\n\n",
 				strings.Join(keys, " "))
 
-			fmt.Printf("Sometimes keys are stored in repository root in file named Release.key, to import such key:\n\n")
-			fmt.Printf("wget -O - https://some.repo/repository/Release.key | gpg --no-default-keyring --keyring trustedkeys.gpg --import\n\n")
+			outputOrDefault(g.out).Printf("Sometimes keys are stored in repository root in file named Release.key, to import such key:\n\n")
+			outputOrDefault(g.out).Printf("wget -O - https://some.repo/repository/Release.key | gpg --no-default-keyring --keyring trustedkeys.gpg --import\n\n")
 		}
 		return result, fmt.Errorf("verification of %s failed: %s", context, cmderr)
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/aptly-dev/aptly/aptly"
 	"github.com/aptly-dev/aptly/database"
 	"github.com/aptly-dev/aptly/deb"
+	"github.com/aptly-dev/aptly/pgp"
 	"github.com/aptly-dev/aptly/query"
 	"github.com/aptly-dev/aptly/task"
 	"github.com/aptly-dev/aptly/utils"
@@ -631,6 +632,7 @@ func apiReposPackageFromDir(c *gin.Context) {
 		}
 
 		verifier := context.GetVerifier()
+		pgp.SetOutput(verifier, out)
 
 		var (
 			packageFiles                 []deb.FileWithSize
@@ -990,6 +992,8 @@ func apiReposIncludePackageFromDir(c *gin.Context) {
 				RemovedLines: []string{},
 			}
 		)
+
+		pgp.SetOutput(verifier, out)
 
 		changesFiles, failedFiles = deb.CollectChangesFiles(sources, reporter)
 		_, failedFiles2, err = deb.ImportChangesFiles(

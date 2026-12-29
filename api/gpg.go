@@ -11,6 +11,7 @@ import (
 	"github.com/aptly-dev/aptly/pgp"
 	"github.com/aptly-dev/aptly/utils"
 	"github.com/gin-gonic/gin"
+	"github.com/rs/zerolog/log"
 )
 
 type gpgKeyInfo struct {
@@ -83,8 +84,16 @@ func apiGPGAddKey(c *gin.Context) {
 	if len(b.Keyring) > 0 {
 		keyring = b.Keyring
 	}
+	if err = utils.ValidateCommandArg("Keyring", keyring); err != nil {
+		AbortWithJSONError(c, 400, err)
+		return
+	}
 	args = append(args, "--keyring", keyring)
 	if len(b.Keyserver) > 0 {
+		if err = utils.ValidateCommandArg("Keyserver", b.Keyserver); err != nil {
+			AbortWithJSONError(c, 400, err)
+			return
+		}
 		args = append(args, "--keyserver", b.Keyserver)
 	}
 	if len(b.GpgKeyArmor) > 0 {
@@ -110,6 +119,12 @@ func apiGPGAddKey(c *gin.Context) {
 	}
 	if len(b.GpgKeyID) > 0 {
 		keys := strings.Fields(b.GpgKeyID)
+		for _, key := range keys {
+			if err = utils.ValidateCommandArg("GpgKeyID", key); err != nil {
+				AbortWithJSONError(c, 400, err)
+				return
+			}
+		}
 		args = append(args, "--recv-keys")
 		args = append(args, keys...)
 	}
@@ -125,7 +140,7 @@ func apiGPGAddKey(c *gin.Context) {
 	// gpg command (e.g. when GpgKeyID and GpgKeyArmor is set).
 	// there is no error handling for such as gpg will do this for us
 	cmd := exec.Command(gpg, args...)
-	fmt.Printf("running %s %s\n", gpg, strings.Join(args, " "))
+	log.Debug().Msgf("running %s %s", gpg, strings.Join(args, " "))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		c.JSON(400, string(out))
@@ -149,6 +164,10 @@ func apiGPGAddKey(c *gin.Context) {
 func apiGPGListKeys(c *gin.Context) {
 	keyring := c.DefaultQuery("keyring", "trustedkeys.gpg")
 	keyring = utils.SanitizePath(keyring)
+	if err := utils.ValidateCommandArg("keyring", keyring); err != nil {
+		AbortWithJSONError(c, 400, err)
+		return
+	}
 
 	finder := pgp.GPGDefaultFinder()
 	gpg, _, err := finder.FindGPG()
@@ -222,11 +241,18 @@ func apiGPGDeleteKey(c *gin.Context) {
 		keyring = b.Keyring
 	}
 
+	for name, value := range map[string]string{"Keyring": keyring, "GpgKeyID": b.GpgKeyID} {
+		if err = utils.ValidateCommandArg(name, value); err != nil {
+			AbortWithJSONError(c, 400, err)
+			return
+		}
+	}
+
 	args = append(args, "--keyring", keyring)
 	args = append(args, "--delete-keys", b.GpgKeyID)
 
 	cmd := exec.Command(gpg, args...)
-	fmt.Printf("running %s %s\n", gpg, strings.Join(args, " "))
+	log.Debug().Msgf("running %s %s", gpg, strings.Join(args, " "))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		AbortWithJSONError(c, 400, fmt.Errorf("failed to delete key: %s", string(out)))

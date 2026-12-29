@@ -54,7 +54,18 @@ func getSigner(options *signingParams) (pgp.Signer, error) {
 		multiGpgKeys = context.Config().GpgKeys
 	}
 	for _, gpgKey := range multiGpgKeys {
+		if err := utils.ValidateCommandArg("GpgKey", gpgKey); err != nil {
+			return nil, err
+		}
 		signer.SetKey(gpgKey)
+	}
+	for name, value := range map[string]string{"Keyring": options.Keyring, "SecretKeyring": options.SecretKeyring, "PassphraseFile": options.PassphraseFile} {
+		if value == "" {
+			continue
+		}
+		if err := utils.ValidateCommandArg(name, value); err != nil {
+			return nil, err
+		}
 	}
 	signer.SetKeyRing(options.Keyring, options.SecretKeyring)
 	signer.SetPassphrase(options.Passphrase, options.PassphraseFile)
@@ -315,6 +326,7 @@ func apiPublishRepoOrSnapshot(c *gin.Context) {
 	taskName := fmt.Sprintf("Publish %s repository %s/%s with components \"%s\" and sources \"%s\"",
 		b.SourceKind, param, b.Distribution, strings.Join(components, `", "`), strings.Join(names, `", "`))
 	maybeRunTaskInBackground(c, taskName, resources, func(out aptly.Progress, detail *task.Detail) (*task.ProcessReturnValue, error) {
+		pgp.SetOutput(signer, out)
 		taskCollectionFactory := context.NewCollectionFactory()
 		taskCollection := taskCollectionFactory.PublishedRepoCollection()
 		taskRefListCollection := taskCollectionFactory.RefListCollection()
@@ -524,6 +536,7 @@ func apiPublishUpdateSwitch(c *gin.Context) {
 	// they always operate on a consistent state after the lock is held.
 	taskName := fmt.Sprintf("Update published %s repository %s/%s", published.SourceKind, published.StoragePrefix(), published.Distribution)
 	maybeRunTaskInBackground(c, taskName, resources, func(out aptly.Progress, _ *task.Detail) (*task.ProcessReturnValue, error) {
+		pgp.SetOutput(signer, out)
 		taskCollectionFactory := context.NewCollectionFactory()
 		taskCollection := taskCollectionFactory.PublishedRepoCollection()
 		taskRefListCollection := taskCollectionFactory.RefListCollection()
@@ -1211,6 +1224,7 @@ func apiPublishUpdate(c *gin.Context) {
 
 	taskName := fmt.Sprintf("Update published %s repository %s/%s", published.SourceKind, published.StoragePrefix(), published.Distribution)
 	maybeRunTaskInBackground(c, taskName, resources, func(out aptly.Progress, _ *task.Detail) (*task.ProcessReturnValue, error) {
+		pgp.SetOutput(signer, out)
 		taskCollectionFactory := context.NewCollectionFactory()
 		taskCollection := taskCollectionFactory.PublishedRepoCollection()
 		taskRefListCollection := taskCollectionFactory.RefListCollection()

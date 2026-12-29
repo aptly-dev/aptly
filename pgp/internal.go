@@ -38,11 +38,17 @@ type GoSigner struct {
 	keyringFile, secretKeyringFile string
 	passphrase, passphraseFile     string
 	batch                          bool
+	out                            Output
 
 	publicKeyring openpgp.EntityList
 	secretKeyring openpgp.EntityList
 	signer        *openpgp.Entity
 	signerConfig  *packet.Config
+}
+
+// SetOutput sets where messages go, default is stdout
+func (g *GoSigner) SetOutput(out Output) {
+	g.out = out
 }
 
 // SetBatch controls whether we allowed to interact with user, for example
@@ -110,12 +116,12 @@ func (g *GoSigner) Init() error {
 
 	var err error
 
-	g.publicKeyring, err = loadKeyRing(g.keyringFile, false)
+	g.publicKeyring, err = loadKeyRing(g.keyringFile, false, g.out)
 	if err != nil {
 		return errors.Wrap(err, "error loading public keyring")
 	}
 
-	g.secretKeyring, err = loadKeyRing(g.secretKeyringFile, false)
+	g.secretKeyring, err = loadKeyRing(g.secretKeyringFile, false, g.out)
 	if err != nil {
 		return errors.Wrap(err, "error load secret keyring")
 	}
@@ -164,14 +170,14 @@ func (g *GoSigner) Init() error {
 		i := 0
 		for name := range g.signer.Identities {
 			if i == 0 {
-				fmt.Printf("openpgp: Passphrase is required to unlock private key \"%s\"\n", name)
+				outputOrDefault(g.out).Printf("openpgp: Passphrase is required to unlock private key \"%s\"\n", name)
 			} else {
-				fmt.Printf("                         				          aka \"%s\"\n", name)
+				outputOrDefault(g.out).Printf("                         				          aka \"%s\"\n", name)
 			}
 			i++
 		}
 
-		fmt.Printf("openpgp: %s-bit %s key, ID %s, created %s\n",
+		outputOrDefault(g.out).Printf("openpgp: %s-bit %s key, ID %s, created %s\n",
 			keyBits(g.signer.PrimaryKey.PublicKey),
 			pubkeyAlgorithmName(g.signer.PrimaryKey.PubKeyAlgo),
 			KeyFromUint64(g.signer.PrimaryKey.KeyId),
@@ -183,7 +189,7 @@ func (g *GoSigner) Init() error {
 			}
 
 			for attempt := 0; attempt < 3; attempt++ {
-				fmt.Print("\nEnter passphrase: ")
+				outputOrDefault(g.out).Printf("\nEnter passphrase: ")
 				var bytePassphrase []byte
 				bytePassphrase, err = term.ReadPassword(int(syscall.Stdin))
 				if err != nil {
@@ -197,7 +203,7 @@ func (g *GoSigner) Init() error {
 					break
 				}
 
-				fmt.Print("\nWrong passphrase, please try again.\n")
+				outputOrDefault(g.out).Printf("\nWrong passphrase, please try again.\n")
 			}
 		} else {
 			err = g.decryptKey()
@@ -229,7 +235,7 @@ func (g *GoSigner) decryptKey() error {
 
 // DetachedSign signs file with detached signature in ASCII format
 func (g *GoSigner) DetachedSign(source string, destination string) error {
-	fmt.Printf("openpgp: signing file '%s'...\n", filepath.Base(source))
+	outputOrDefault(g.out).Printf("openpgp: signing file '%s'...\n", filepath.Base(source))
 
 	message, err := os.Open(source)
 	if err != nil {
@@ -257,7 +263,7 @@ func (g *GoSigner) DetachedSign(source string, destination string) error {
 
 // ClearSign clear-signs the file
 func (g *GoSigner) ClearSign(source string, destination string) error {
-	fmt.Printf("openpgp: clearsigning file '%s'...\n", filepath.Base(source))
+	outputOrDefault(g.out).Printf("openpgp: clearsigning file '%s'...\n", filepath.Base(source))
 
 	message, err := os.Open(source)
 	if err != nil {
@@ -299,6 +305,12 @@ type GoVerifier struct {
 	keyRingFiles []string
 
 	trustedKeyring openpgp.EntityList
+	out            Output
+}
+
+// SetOutput sets where messages go, default is stdout
+func (g *GoVerifier) SetOutput(out Output) {
+	g.out = out
 }
 
 // InitKeyring verifies that gpg is installed and some keys are trusted
@@ -306,7 +318,7 @@ func (g *GoVerifier) InitKeyring(verbose bool) error {
 	var err error
 
 	if len(g.keyRingFiles) == 0 {
-		g.trustedKeyring, err = loadKeyRing("trustedkeys.gpg", true)
+		g.trustedKeyring, err = loadKeyRing("trustedkeys.gpg", true, g.out)
 		if err != nil {
 			return errors.Wrap(err, "failure loading trustedkeys.gpg keyring")
 		}
@@ -314,7 +326,7 @@ func (g *GoVerifier) InitKeyring(verbose bool) error {
 		for _, file := range g.keyRingFiles {
 			var keyring openpgp.EntityList
 
-			keyring, err = loadKeyRing(file, false)
+			keyring, err = loadKeyRing(file, false, g.out)
 			if err != nil {
 				return errors.Wrapf(err, "failure loading %s keyring", file)
 			}
@@ -324,12 +336,12 @@ func (g *GoVerifier) InitKeyring(verbose bool) error {
 	}
 
 	if len(g.trustedKeyring) == 0 && verbose {
-		fmt.Printf("\nLooks like your keyring with trusted keys is empty. You might consider importing some keys.\n")
+		outputOrDefault(g.out).Printf("\nLooks like your keyring with trusted keys is empty. You might consider importing some keys.\n")
 		if len(g.keyRingFiles) == 0 {
 			// using default keyring
-			fmt.Printf("If you're running Debian or Ubuntu, it's a good idea to import current archive keys by running:\n\n")
-			fmt.Printf("  gpg --no-default-keyring --keyring /usr/share/keyrings/debian-archive-keyring.gpg --export | gpg --no-default-keyring --keyring trustedkeys.gpg --import\n")
-			fmt.Printf("\n(for Ubuntu, use /usr/share/keyrings/ubuntu-archive-keyring.gpg)\n\n")
+			outputOrDefault(g.out).Printf("If you're running Debian or Ubuntu, it's a good idea to import current archive keys by running:\n\n")
+			outputOrDefault(g.out).Printf("  gpg --no-default-keyring --keyring /usr/share/keyrings/debian-archive-keyring.gpg --export | gpg --no-default-keyring --keyring trustedkeys.gpg --import\n")
+			outputOrDefault(g.out).Printf("\n(for Ubuntu, use /usr/share/keyrings/ubuntu-archive-keyring.gpg)\n\n")
 		}
 	}
 
@@ -343,7 +355,7 @@ func (g *GoVerifier) AddKeyring(keyring string) {
 
 func (g *GoVerifier) showImportKeyTip(signers []signatureResult) {
 	if len(g.keyRingFiles) == 0 {
-		fmt.Printf("\nLooks like some keys are missing in your trusted keyring, you may consider importing them from keyserver:\n\n")
+		outputOrDefault(g.out).Printf("\nLooks like some keys are missing in your trusted keyring, you may consider importing them from keyserver:\n\n")
 
 		keys := make([]string, 0)
 
@@ -354,17 +366,17 @@ func (g *GoVerifier) showImportKeyTip(signers []signatureResult) {
 			keys = append(keys, string(KeyFromUint64(signer.IssuerKeyID)))
 		}
 
-		fmt.Printf("gpg --no-default-keyring --keyring trustedkeys.gpg --keyserver keyserver.ubuntu.com --recv-keys %s\n\n",
+		outputOrDefault(g.out).Printf("gpg --no-default-keyring --keyring trustedkeys.gpg --keyserver keyserver.ubuntu.com --recv-keys %s\n\n",
 			strings.Join(keys, " "))
 
-		fmt.Printf("Sometimes keys are stored in repository root in file named Release.key, to import such key:\n\n")
-		fmt.Printf("wget -O - https://some.repo/repository/Release.key | gpg --no-default-keyring --keyring trustedkeys.gpg --import\n\n")
+		outputOrDefault(g.out).Printf("Sometimes keys are stored in repository root in file named Release.key, to import such key:\n\n")
+		outputOrDefault(g.out).Printf("wget -O - https://some.repo/repository/Release.key | gpg --no-default-keyring --keyring trustedkeys.gpg --import\n\n")
 	}
 }
 
 func (g *GoVerifier) printLog(signers []signatureResult) {
 	for _, signer := range signers {
-		fmt.Printf("openpgp: Signature made %s using %s key ID %s\n",
+		outputOrDefault(g.out).Printf("openpgp: Signature made %s using %s key ID %s\n",
 			signer.CreationTime.Format(time.RFC1123),
 			pubkeyAlgorithmName(signer.PubKeyAlgo),
 			KeyFromUint64(signer.IssuerKeyID))
@@ -379,14 +391,14 @@ func (g *GoVerifier) printLog(signers []signatureResult) {
 
 			for _, name := range names {
 				if i == 0 {
-					fmt.Printf("openpgp: Good signature from \"%s\"\n", name)
+					outputOrDefault(g.out).Printf("openpgp: Good signature from \"%s\"\n", name)
 				} else {
-					fmt.Printf("                         aka \"%s\"\n", name)
+					outputOrDefault(g.out).Printf("                         aka \"%s\"\n", name)
 				}
 				i++
 			}
 		} else {
-			fmt.Printf("openpgp: Can't check signature: public key not found\n")
+			outputOrDefault(g.out).Printf("openpgp: Can't check signature: public key not found\n")
 		}
 	}
 }
@@ -498,7 +510,7 @@ func (g *GoVerifier) ExtractClearsigned(clearsigned io.Reader) (text *os.File, e
 
 var gnupgHome string
 
-func loadKeyRing(name string, ignoreMissing bool) (openpgp.EntityList, error) {
+func loadKeyRing(name string, ignoreMissing bool, out Output) (openpgp.EntityList, error) {
 	// if path doesn't contain slashes, treat it as relative to GnuPG home directory
 	if !strings.Contains(name, "/") {
 		name = filepath.Join(gnupgHome, name)
@@ -508,7 +520,7 @@ func loadKeyRing(name string, ignoreMissing bool) (openpgp.EntityList, error) {
 	if err != nil {
 		if os.IsNotExist(err) {
 			if !ignoreMissing {
-				fmt.Printf("opengpg: failure opening keyring '%s': %s\n", name, err)
+				outputOrDefault(out).Printf("opengpg: failure opening keyring '%s': %s\n", name, err)
 			}
 			return nil, nil
 		}
