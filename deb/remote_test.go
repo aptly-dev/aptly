@@ -503,6 +503,38 @@ func (s *RemoteRepoSuite) TestDownload(c *C) {
 	c.Assert(s.repo.packageRefs, NotNil)
 }
 
+type failingCommitStorage struct {
+	database.Storage
+}
+
+type failingCommitTransaction struct {
+	database.Transaction
+}
+
+func (s failingCommitStorage) OpenTransaction() (database.Transaction, error) {
+	transaction, err := s.Storage.OpenTransaction()
+	return failingCommitTransaction{transaction}, err
+}
+
+func (failingCommitTransaction) Commit() error {
+	return errors.New("no space left on device")
+}
+
+func (s *RemoteRepoSuite) TestFinalizeDownloadError(c *C) {
+	oldRefs := NewSplitRefList()
+	s.repo.packageRefs = oldRefs
+	s.repo.packageList = s.list
+
+	err := s.repo.FinalizeDownload(NewCollectionFactory(failingCommitStorage{s.db}), nil)
+	c.Assert(err, ErrorMatches, "no space left on device")
+	c.Assert(s.repo.packageRefs, Equals, oldRefs)
+	c.Check(s.repo.LastDownloadDate.IsZero(), Equals, true)
+
+	c.Assert(s.repo.FinalizeDownload(s.collectionFactory, nil), IsNil)
+	c.Check(s.repo.packageRefs.Len(), Equals, 3)
+	c.Check(s.repo.LastDownloadDate.IsZero(), Equals, false)
+}
+
 func (s *RemoteRepoSuite) TestDownloadWithInstaller(c *C) {
 	s.repo.Architectures = []string{"i386"}
 	s.repo.DownloadInstaller = true

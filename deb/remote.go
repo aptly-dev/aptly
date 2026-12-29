@@ -864,8 +864,6 @@ func (repo *RemoteRepo) FinalizeDownload(collectionFactory *CollectionFactory, p
 	}
 	defer transaction.Discard()
 
-	repo.LastDownloadDate = time.Now()
-
 	if progress != nil {
 		progress.InitBar(int64(repo.packageList.Len()), true, aptly.BarMirrorUpdateFinalizeDownload)
 	}
@@ -883,11 +881,6 @@ func (repo *RemoteRepo) FinalizeDownload(collectionFactory *CollectionFactory, p
 		return collectionFactory.PackageCollection().UpdateInWriter(p, transaction)
 	})
 
-	if err == nil {
-		repo.packageRefs = NewSplitRefListFromPackageList(repo.packageList)
-		repo.packageList = nil
-	}
-
 	if progress != nil {
 		progress.ShutdownBar()
 	}
@@ -895,7 +888,18 @@ func (repo *RemoteRepo) FinalizeDownload(collectionFactory *CollectionFactory, p
 	if err != nil {
 		return err
 	}
-	return transaction.Commit()
+
+	err = transaction.Commit()
+	if err != nil {
+		return err
+	}
+
+	// only now, as callers save the mirror even after an error
+	repo.packageRefs = NewSplitRefListFromPackageList(repo.packageList)
+	repo.packageList = nil
+	repo.LastDownloadDate = time.Now()
+
+	return nil
 }
 
 // Encode does msgpack encoding of RemoteRepo
