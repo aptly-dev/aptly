@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -255,7 +256,7 @@ func (storage *PublishedStorage) RenameFile(oldName, newName string) error {
 // SymLink creates a copy of src file and adds link information as meta data
 func (storage *PublishedStorage) SymLink(src string, dst string) error {
 	metadata := make(map[string]*string)
-	metadata["SymLink"] = &src
+	metadata["original_blob"] = &src
 	return storage.internalCopyOrMoveBlob(src, dst, metadata, false /* do not remove src */)
 }
 
@@ -290,9 +291,12 @@ func (storage *PublishedStorage) ReadLink(path string) (string, error) {
 		return "", fmt.Errorf("failed to get blob properties: %v", err)
 	}
 
-	metadata := props.Metadata
-	if originalBlob, exists := metadata["original_blob"]; exists {
-		return *originalBlob, nil
+	// links created by older versions use the key SymLink, the case of the
+	// returned keys depends on the HTTP header canonicalization
+	for key, value := range props.Metadata {
+		if value != nil && (strings.EqualFold(key, "original_blob") || strings.EqualFold(key, "SymLink")) {
+			return *value, nil
+		}
 	}
-	return "", fmt.Errorf("error reading link %s: %v", path, err)
+	return "", fmt.Errorf("error reading link %s: no link metadata", path)
 }
