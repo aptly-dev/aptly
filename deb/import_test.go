@@ -4,6 +4,7 @@ import (
 	"github.com/aptly-dev/aptly/aptly"
 	"github.com/aptly-dev/aptly/database"
 	"github.com/aptly-dev/aptly/database/goleveldb"
+	"github.com/aptly-dev/aptly/files"
 
 	. "gopkg.in/check.v1"
 )
@@ -45,4 +46,20 @@ func (s *ImportSuite) TestImportPackageFilesRejectsInvalidVersion(c *C) {
 	c.Check(s.reporter.Warnings, DeepEquals, []string{
 		"Version number ('1.2.3-') for the 'aptly-test-invalid-version' package is invalid",
 	})
+}
+
+func (s *ImportSuite) TestImportPackageFilesRejectsInvalidMetadata(c *C) {
+	list := NewPackageList()
+
+	packageFiles := []FileWithSize{{Path: "testdata/import/invalid-source.dsc"}}
+	processedFiles, failedFiles, err := ImportPackageFiles(
+		list, packageFiles, false, &NullVerifier{},
+		files.NewPackagePool(c.MkDir(), false), s.packageCollection, s.reporter, nil, nil,
+		func(database.ReaderWriter) aptly.ChecksumStorage { return files.NewMockChecksumStorage() })
+
+	c.Assert(err, IsNil)
+	c.Check(processedFiles, HasLen, 0)
+	c.Check(failedFiles, DeepEquals, []string{"testdata/import/invalid-source.dsc"})
+	c.Check(s.reporter.Warnings, HasLen, 1)
+	c.Check(s.reporter.Warnings[0], Matches, "Invalid package metadata on testdata/import/invalid-source.dsc: .* is not a valid directory name")
 }

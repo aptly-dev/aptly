@@ -160,6 +160,13 @@ func (s *ChangesSuite) TestPrepare(c *C) {
 
 	_, err = os.Stat(filepath.Join(changes.TempDir, "hardlink_0.2.1_amd64.changes"))
 	c.Check(err, IsNil)
+
+	for _, filename := range []string{"../hardlink_0.2.1.dsc", "..", ".hidden"} {
+		changes, err = NewChanges("testdata/changes/hardlink_0.2.1_amd64.changes")
+		c.Assert(err, IsNil)
+		changes.Files = PackageFiles{{Filename: filename}}
+		c.Check(changes.Prepare(), ErrorMatches, "file is not in the same folder as .changes file: .*", Commentf("filename %q", filename))
+	}
 }
 
 func (s *ChangesSuite) TestPackageQuery(c *C) {

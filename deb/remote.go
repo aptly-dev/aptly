@@ -465,6 +465,11 @@ ok:
 				components[i] = strings.TrimPrefix(components[i], distributionLast)
 			}
 		}
+		for _, component := range components {
+			if component != "" && !isSafeRelativePath(component) {
+				return fmt.Errorf("component %q in release file is not a valid directory name", component)
+			}
+		}
 		if len(repo.Components) == 0 {
 			repo.Components = components
 		} else if !repo.SkipComponentCheck {
@@ -654,6 +659,12 @@ func (repo *RemoteRepo) DownloadPackageIndexes(progress aptly.Progress, d aptly.
 				if err != nil {
 					return err
 				}
+			}
+			if err = p.Validate(); err != nil {
+				if progress != nil {
+					progress.ColoredPrintf("@y[!]@| @!skipping package %q: %s@|", p.String(), err)
+				}
+				continue
 			}
 			err = repo.packageList.Add(p)
 			if err != nil {

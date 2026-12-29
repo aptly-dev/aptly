@@ -272,6 +272,12 @@ func ImportPackageFiles(list *PackageList, packageFiles []FileWithSize, forceRep
 
 		p.UpdateFiles(append(files, mainPackageFile))
 
+		if err = p.Validate(); err != nil {
+			reporter.Warning("Invalid package metadata on %s: %s", file, err)
+			failedFiles = append(failedFiles, file)
+			continue
+		}
+
 		if restriction != nil && !restriction.Matches(p) {
 			reporter.Warning("%s has been ignored as it doesn't match restriction", p)
 			failedFiles = append(failedFiles, file)
