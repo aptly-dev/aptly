@@ -21,12 +21,12 @@ defaults:
 
 env:
   DEBIAN_FRONTEND: noninteractive
-  # built and pushed by the manual job "0) CI Image"
+  # built and pushed by the manual job "CI Image"
   CI_IMAGE: ghcr.io/aptly-dev/aptly/aptly-dev:trixie
 
 jobs:
   ci-image:
-    name: "0) CI Image"
+    name: "CI Image"
     if: github.event_name == 'workflow_dispatch' && inputs.ci-image  # manual only
     runs-on: ubuntu-latest
     permissions:
@@ -56,6 +56,60 @@ jobs:
       - name: "Cleanup"
         if: always()
         run: docker rmi -f "$CI_IMAGE" aptly-dev || true
+
+  lint:
+    name: "1) Lint"
+    # PRs from branches of this repository already run on push
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: "Checkout Repository"
+        uses: actions/checkout@v7
+
+      - name: "Read Go Version"
+        run: |
+          echo "GOVER=$(sed -n 's/^go \(.*\)/\1/p' go.mod)" >> $GITHUB_OUTPUT
+        id: goversion
+
+      - name: "Setup Go"
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ steps.goversion.outputs.GOVER }}
+
+      - name: "Create VERSION file"
+        run: |
+          make -s version | tr -d '\n' > VERSION
+
+      - name: "Install and initialize swagger"
+        run: |
+          go install github.com/swaggo/swag/cmd/swag@latest
+          swag init -q --propertyStrategy pascalcase --markdownFiles docs
+
+      - name: "golangci-lint"
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.12.2
+          args: --timeout=10m --output.text.path=stdout --output.tab.path=lint-report.txt
+
+      - name: "Lint Summary"
+        if: always()
+        run: |
+          {
+            echo "### Lint"
+            echo ""
+            if [ ! -f lint-report.txt ]; then
+              echo "* No result, golangci-lint did not run"
+            elif [ ! -s lint-report.txt ]; then
+              echo "* golangci-lint: no findings"
+            else
+              echo "* golangci-lint: $(wc -l < lint-report.txt) findings"
+              echo ""
+              echo '```'
+              head -50 lint-report.txt
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
   unit-test:
     name: "2a) Unit Tests"
@@ -116,8 +170,8 @@ jobs:
           name: unit-tests-coverage
           path: out/
 
-  lint:
-    name: "1) Lint"
+  bench:
+    name: "2b) Benchmark"
     # PRs from branches of this repository already run on push
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
@@ -126,52 +180,36 @@ jobs:
       - name: "Checkout Repository"
         uses: actions/checkout@v7
 
-      - name: "Read Go Version"
-        run: |
-          echo "GOVER=$(sed -n 's/^go \(.*\)/\1/p' go.mod)" >> $GITHUB_OUTPUT
-        id: goversion
-
-      - name: "Setup Go"
-        uses: actions/setup-go@v7
+      - name: "Log in to GitHub Container Registry"
+        uses: docker/login-action@v4
         with:
-          go-version: ${{ steps.goversion.outputs.GOVER }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: "Create VERSION file"
+      - name: "Docker Image"
         run: |
-          make -s version | tr -d '\n' > VERSION
+          docker pull "$CI_IMAGE"
+          docker tag "$CI_IMAGE" aptly-dev
 
-      - name: "Install and initialize swagger"
+      - name: "Run Benchmark"
         run: |
-          go install github.com/swaggo/swag/cmd/swag@latest
-          swag init -q --propertyStrategy pascalcase --markdownFiles docs
+          make docker-bench | tee bench.log
 
-      - name: "golangci-lint"
-        uses: golangci/golangci-lint-action@v9
-        with:
-          version: v2.12.2
-          args: --timeout=10m --output.text.path=stdout --output.tab.path=lint-report.txt
-
-      - name: "Lint Summary"
+      - name: "Benchmark Summary"
         if: always()
         run: |
+          test -f bench.log || exit 0
           {
-            echo "### Lint"
+            echo "### Benchmark"
             echo ""
-            if [ ! -f lint-report.txt ]; then
-              echo "* No result, golangci-lint did not run"
-            elif [ ! -s lint-report.txt ]; then
-              echo "* golangci-lint: no findings"
-            else
-              echo "* golangci-lint: $(wc -l < lint-report.txt) findings"
-              echo ""
-              echo '```'
-              head -50 lint-report.txt
-              echo '```'
-            fi
+            echo '```'
+            sed 's/\x1b\[[0-9;]*m//g' bench.log | grep -E '^(Benchmark|goos|goarch|cpu|ok|FAIL)' | head -50
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
   test:
-    name: "2b) System Tests"
+    name: "2c) System Tests"
     # PRs from branches of this repository already run on push
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
@@ -200,10 +238,6 @@ jobs:
       - name: "Run flake8"
         run: |
           make docker-flake8
-
-      - name: "Run Benchmark"
-        run: |
-          make docker-bench
 
       - name: "Run System Tests"
         env:
@@ -239,7 +273,7 @@ jobs:
           path: out/
 
   coverage:
-    name: "Upload Coverage"
+    name: "3) Upload Coverage"
     runs-on: ubuntu-latest
     continue-on-error: false
     timeout-minutes: 30
@@ -247,6 +281,7 @@ jobs:
       - lint
       - unit-test
       - test
+      - bench
     steps:
       - name: "Checkout Repository"
         uses: actions/checkout@v7
@@ -293,7 +328,7 @@ jobs:
 
 
   ci-debian-build:
-    name: "Build"
+    name: "Debian Package"
     needs:
       - coverage
     runs-on: ubuntu-latest
@@ -414,7 +449,7 @@ jobs:
           retention-days: 7
 
   ci-binary-build:
-    name: "Build"
+    name: "Binary Build"
     needs:
       - coverage
     runs-on: ubuntu-latest
