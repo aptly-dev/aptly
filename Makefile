@@ -168,7 +168,7 @@ binaries: prepare swagger  ## Build binary releases (FreeBSD, macOS, Linux gener
 	@cp man/aptly.1 build/tmp/man/
 	@cp completion.d/aptly build/tmp/completion/bash_completion.d/
 	@cp completion.d/_aptly build/tmp/completion/zsh/vendor-completions/
-	@cp README.rst LICENSE AUTHORS build/tmp/
+	@cp README.rst LICENSE build/tmp/
 	@gzip -f build/tmp/man/aptly.1
 	@path="aptly_$(VERSION)_$(GOOS)_$(GOARCH)"; \
 	rm -rf "build/$$path"; \
