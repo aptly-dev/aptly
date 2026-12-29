@@ -92,10 +92,19 @@ func (pool *PackagePool) String() string {
 	return fmt.Sprintf("S3: %s/%s", pool.bucket, pool.prefix)
 }
 
-func (pool *PackagePool) buildPoolPath(filename string, checksums *utils.ChecksumInfo) string {
+func (pool *PackagePool) buildPoolPath(filename string, checksums *utils.ChecksumInfo) (string, error) {
+	filename = filepath.Base(filename)
+	if filename == "." || filename == ".." || filename == "/" {
+		return "", fmt.Errorf("filename %s is invalid", filename)
+	}
+
 	hash := checksums.SHA256
+	if len(hash) < 32 || !utils.IsHex(hash[0:32]) {
+		return "", fmt.Errorf("unable to compute pool location for filename %v, SHA256 is missing", filename)
+	}
+
 	// Use the same path as the file pool, for compat reasons.
-	return filepath.Join(hash[0:2], hash[2:4], hash[4:32]+"_"+filename)
+	return filepath.Join(hash[0:2], hash[2:4], hash[4:32]+"_"+filename), nil
 }
 
 func (pool *PackagePool) ensureChecksums(poolPath string, checksumStorage aptly.ChecksumStorage) (*utils.ChecksumInfo, error) {
@@ -121,7 +130,7 @@ func (pool *PackagePool) ensureChecksums(poolPath string, checksumStorage aptly.
 		defer func() { _ = output.Body.Close() }()
 
 		targetChecksums = &utils.ChecksumInfo{}
-		*targetChecksums, err = utils.ChecksumsForReader(output.Body)
+		*targetChecksums, err = utils.ChecksumsForReader(output.Body, nil)
 		if err != nil {
 			return nil, errors.Wrapf(err, "error checksumming blob at %s from %s", poolPath, pool)
 		}
@@ -246,13 +255,16 @@ func (pool *PackagePool) Import(srcPath, basename string, checksums *utils.Check
 	if checksums.MD5 == "" || checksums.SHA256 == "" || checksums.SHA512 == "" {
 		// need to update checksums, MD5 and SHA256 should be always defined
 		var err error
-		*checksums, err = utils.ChecksumsForFile(srcPath)
+		*checksums, err = utils.ChecksumsForFile(srcPath, nil)
 		if err != nil {
 			return "", err
 		}
 	}
 
-	path := pool.buildPoolPath(basename, checksums)
+	path, err := pool.buildPoolPath(basename, checksums)
+	if err != nil {
+		return "", err
+	}
 	targetChecksums, err := pool.ensureChecksums(path, checksumStorage)
 	if err != nil {
 		return "", err
@@ -275,7 +287,7 @@ func (pool *PackagePool) Import(srcPath, basename string, checksums *utils.Check
 
 	if !checksums.Complete() {
 		// need full checksums here
-		*checksums, err = utils.ChecksumsForFile(srcPath)
+		*checksums, err = utils.ChecksumsForFile(srcPath, nil)
 		if err != nil {
 			return "", err
 		}
@@ -292,7 +304,11 @@ func (pool *PackagePool) Import(srcPath, basename string, checksums *utils.Check
 func (pool *PackagePool) Verify(poolPath, basename string, checksums *utils.ChecksumInfo, checksumStorage aptly.ChecksumStorage) (string, bool, error) {
 	if poolPath == "" {
 		if checksums.SHA256 != "" {
-			poolPath = pool.buildPoolPath(basename, checksums)
+			var err error
+			poolPath, err = pool.buildPoolPath(basename, checksums)
+			if err != nil {
+				return "", false, err
+			}
 		} else {
 			// No checksums or pool path, so no idea what file to look for.
 			return "", false, nil

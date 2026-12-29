@@ -52,3 +52,10 @@ func (s *ChecksumSuite) TestMD5ChecksumForFile(c *C) {
 	c.Assert(err, IsNil)
 	c.Check(md5sum, Equals, "43470766afbfdca292440eecdceb80fb")
 }
+
+func (s *ChecksumSuite) TestIsHex(c *C) {
+	c.Check(IsHex("0123456789abcdefABCDEF"), Equals, true)
+	c.Check(IsHex(""), Equals, true)
+	c.Check(IsHex("../x"), Equals, false)
+	c.Check(IsHex("abcg"), Equals, false)
+}

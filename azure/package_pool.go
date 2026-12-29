@@ -42,22 +42,12 @@ func (pool *PackagePool) buildPoolPath(filename string, checksums *utils.Checksu
 	}
 
 	hash := checksums.SHA256
-	if len(hash) < 32 || !isHex(hash[0:32]) {
+	if len(hash) < 32 || !utils.IsHex(hash[0:32]) {
 		return "", fmt.Errorf("unable to compute pool location for filename %v, SHA256 is missing", filename)
 	}
 
 	// Use the same path as the file pool, for compat reasons.
 	return filepath.Join(hash[0:2], hash[2:4], hash[4:32]+"_"+filename), nil
-}
-
-// isHex checks that s consists only of hex digits, so that it is safe as a pool path component
-func isHex(s string) bool {
-	for _, r := range s {
-		if (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F') {
-			return false
-		}
-	}
-	return true
 }
 
 func (pool *PackagePool) ensureChecksums(poolPath string, checksumStorage aptly.ChecksumStorage) (*utils.ChecksumInfo, error) {
