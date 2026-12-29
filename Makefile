@@ -160,7 +160,7 @@ dpkg: prepare swagger  ## Build debian packages
 	mkdir -p build && mv ../*.deb build/ ; \
 	cd build && ls -l *.deb
 
-binaries: prepare swagger  ## Build binary releases (FreeBSD, macOS, Linux generic)
+binaries: prepare swagger man-build  ## Build binary releases (FreeBSD, macOS, Linux generic)
 	# build aptly
 	GOOS=$(GOOS) GOARCH=$(GOARCH) go build -o build/tmp/aptly -ldflags='-extldflags=-static'
 	# install
@@ -224,21 +224,26 @@ docker-binaries:  ## Build binary releases (FreeBSD, macOS, Linux generic) in do
 	@$(DOCKER_RUN) -t aptly-dev /work/src/system/docker-wrapper binaries
 
 docker-man:  ## Create man page in docker container
-	@$(DOCKER_RUN) -t aptly-dev /work/src/system/docker-wrapper man
+	@$(DOCKER_RUN) -t aptly-dev /work/src/system/docker-wrapper man-build
 
 mem.png: mem.dat mem.gp
 	gnuplot mem.gp
 	open mem.png
 
-man:  ## Create man pages
+man:  ## Create man pages and show the result (needs ronn)
 	make -C man
+
+man-build:  ## Create man pages (needs ronn), date from the last commit
+	# runs on the build host, also when cross building
+	MAN_DATE=`git show -s --format=%cs` make -C man build GOOS= GOARCH= CC=
 
 clean:  ## remove local build and module cache
 	# Clean all generated and build files
 	test ! -e .go || find .go/ -type d ! -perm -u=w -exec chmod u+w {} \;
 	rm -rf .go/
 	rm -rf build/ obj-*-linux-gnu* tmp/
+	rm -f man/aptly.1 man/aptly.1.ronn
 	rm -f unit.out aptly.test VERSION docs/docs.go docs/swagger.json docs/swagger.yaml docs/swagger.conf
 	find system/ -type d -name __pycache__ -exec rm -rf {} \; 2>/dev/null || true
 
-.PHONY: help man prepare swagger version binaries build docker-release docker-system-test docker-unit-test docker-lint docker-build docker-image docker-man docker-shell docker-serve clean releasetype dpkg serve flake8
+.PHONY: help man man-build prepare swagger version binaries build docker-release docker-system-test docker-unit-test docker-lint docker-build docker-image docker-man docker-shell docker-serve clean releasetype dpkg serve flake8

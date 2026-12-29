@@ -17,6 +17,7 @@ endif
 
 override_dh_auto_clean:
 	rm -rf build/
+	rm -f man/aptly.1.ronn
 	rm -rf obj-$(DEB_TARGET_GNU_TYPE)/
 	dh_auto_clean
 
@@ -46,3 +47,5 @@ endif
 override_dh_auto_build:
 	echo $(DEB_VERSION) > VERSION
 	go build -buildmode=pie -o usr/bin/aptly
+	# generate the man page (runs on the build host, also when cross building)
+	cd man && env -u GOARCH -u CC MAN_NO_VIEW=1 MAN_DATE=$$(date -u -d @$(SOURCE_DATE_EPOCH) +%Y-%m-%d) go run ../_man/gen.go

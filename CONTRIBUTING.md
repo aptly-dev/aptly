@@ -242,11 +242,12 @@ aptly root directory.
 
 aptly is using combination of [Go templates](http://godoc.org/text/template) and automatically generated text to build `aptly.1` man page. If either source
 template [man/aptly.1.ronn.tmpl](man/aptly.1.ronn.tmpl) is changed or any command help is changed, run `make man` to regenerate
-final rendered man page [man/aptly.1](man/aptly.1). In the end of the build, new man page is displayed for visual
+the rendered man page `man/aptly.1` (not committed, built for the Debian packages and the release binaries; needs
+`ronn`, or use `make docker-man`). In the end of the build, new man page is displayed for visual
 verification.
 
 Man page is built with small helper [\_man/gen.go](man/gen.go) which pulls in template, command-line help from [cmd/](cmd/) folder
-and runs that through [forked copy](https://github.com/smira/ronn) of [ronn](https://github.com/rtomayko/ronn).
+and runs that through [ronn](https://github.com/apjanke/ronn-ng) (Debian package `ronn`).
 
 ### Bash and Zsh Completion
 

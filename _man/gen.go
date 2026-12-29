@@ -70,10 +70,22 @@ func main() {
 
 	output.Close()
 
-	out, err := exec.Command("ronn", filepath.Join(filepath.Dir(_File), "aptly.1.ronn")).CombinedOutput()
+	// MAN_DATE (YYYY-MM-DD) sets the date in the page footer, for reproducible builds
+	ronnArgs := []string{"--roff"}
+	if date := os.Getenv("MAN_DATE"); date != "" {
+		ronnArgs = append(ronnArgs, "--date="+date)
+	}
+	ronnArgs = append(ronnArgs, filepath.Join(filepath.Dir(_File), "aptly.1.ronn"))
+
+	out, err := exec.Command("ronn", ronnArgs...).CombinedOutput()
 	if err != nil {
 		os.Stdout.Write(out)
 		log.Fatal(err)
+	}
+
+	// MAN_NO_VIEW skips showing the result, for builds and CI
+	if os.Getenv("MAN_NO_VIEW") != "" {
+		return
 	}
 
 	cmd := exec.Command("man", filepath.Join(filepath.Dir(_File), "aptly.1"))

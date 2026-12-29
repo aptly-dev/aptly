@@ -32,6 +32,9 @@ jobs:
           make docker-unit-test
           mkdir -p out/coverage
           mv unit.out out/coverage/
+      - name: "Build Man Page"
+        run: |
+          make docker-man
       - uses: actions/upload-artifact@v7
         with:
           name: unit-tests-coverage
@@ -185,7 +188,7 @@ jobs:
       - name: "Install Build Packages"
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends make ca-certificates git curl build-essential devscripts dh-golang jq bash-completion lintian \
+          apt-get install -y --no-install-recommends make ca-certificates git curl build-essential devscripts dh-golang jq bash-completion lintian ronn \
                           binutils-i686-linux-gnu binutils-aarch64-linux-gnu binutils-arm-linux-gnueabihf \
                           libc6-dev-i386-cross libc6-dev-armhf-cross libc6-dev-arm64-cross \
                           gcc-i686-linux-gnu gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu
@@ -312,6 +315,11 @@ jobs:
            echo "Aptly Version: $aptlyver"
            echo "VERSION=$aptlyver" >> $GITHUB_OUTPUT
         id: releaseversion
+
+      - name: "Install ronn"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ronn
 
       - name: "Build aptly ${{ matrix.goos }}/${{ matrix.goarch }}"
         env:
