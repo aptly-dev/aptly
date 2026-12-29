@@ -557,7 +557,7 @@ func (files *indexFiles) FinalizeAll(progress aptly.Progress, signer pgp.Signer)
 	}
 
 	if len(parallelFiles) > 0 {
-		workerCount := min(utils.Config.GetPublishConcurrency(), len(parallelFiles))
+		workerCount := min(publishConcurrency(files.publishedStorage), len(parallelFiles))
 		jobs := make(chan *indexFile)
 		errs := make(chan error, len(parallelFiles))
 
@@ -621,7 +621,7 @@ func (files *indexFiles) RenameFiles() error {
 		mu       sync.Mutex
 		firstErr error
 	)
-	sem := make(chan struct{}, utils.Config.GetPublishConcurrency())
+	sem := make(chan struct{}, publishConcurrency(files.publishedStorage))
 
 	for _, pair := range pairs {
 		wg.Add(1)

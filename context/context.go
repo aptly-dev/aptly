@@ -435,8 +435,7 @@ func (context *AptlyContext) GetPublishedStorage(name string) (aptly.PublishedSt
 				return nil, fmt.Errorf("published S3 storage %v not configured", name[3:])
 			}
 
-			var err error
-			publishedStorage, err = s3.NewPublishedStorage(
+			s3Storage, err := s3.NewPublishedStorage(
 				params.AccessKeyID, params.SecretAccessKey, params.SessionToken,
 				params.Region, params.Endpoint, params.Bucket, params.ACL, params.Prefix, params.StorageClass,
 				params.EncryptionMethod, params.PlusWorkaround, params.DisableMultiDel,
@@ -444,6 +443,8 @@ func (context *AptlyContext) GetPublishedStorage(name string) (aptly.PublishedSt
 			if err != nil {
 				return nil, err
 			}
+			s3Storage.SetPublishConcurrency(params.PublishConcurrency)
+			publishedStorage = s3Storage
 		} else if strings.HasPrefix(name, "gcs:") {
 			params, ok := context.config().GCSPublishRoots[name[4:]]
 			if !ok {
