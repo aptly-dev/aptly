@@ -32,6 +32,7 @@ type PublishedStorage struct {
 	disableMultiDel bool
 	debug           bool
 	pathCache       map[string]string
+	cachedPrefixes  map[string]bool
 	pathCacheMutex  sync.Mutex
 }
 
@@ -241,17 +242,21 @@ func (g *PublishedStorage) LinkFromPool(publishedPrefix, publishedRelPath, fileN
 
 	// LinkFromPool runs in parallel publish workers, so the cache is guarded
 	g.pathCacheMutex.Lock()
-	if g.pathCache == nil {
+	if !g.cachedPrefixes[publishedPrefix] {
 		paths, md5s, err := g.internalFilelist(filepath.Join(publishedPrefix, "pool"))
 		if err != nil {
 			g.pathCacheMutex.Unlock()
 			return errors.Wrap(err, "error caching paths under prefix")
 		}
 
-		g.pathCache = make(map[string]string, len(paths))
+		if g.pathCache == nil {
+			g.pathCache = make(map[string]string, len(paths))
+			g.cachedPrefixes = make(map[string]bool)
+		}
 		for i := range paths {
 			g.pathCache[filepath.Join(publishedPrefix, "pool", paths[i])] = md5s[i]
 		}
+		g.cachedPrefixes[publishedPrefix] = true
 	}
 
 	destinationMD5, exists := g.pathCache[relPath]
