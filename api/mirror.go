@@ -21,6 +21,9 @@ import (
 func getVerifier(keyRings []string) (pgp.Verifier, error) {
 	verifier := context.GetVerifier()
 	for _, keyRing := range keyRings {
+		if err := utils.ValidateCommandArg("Keyring", keyRing); err != nil {
+			return nil, err
+		}
 		verifier.AddKeyring(keyRing)
 	}
 

@@ -83,8 +83,16 @@ func apiGPGAddKey(c *gin.Context) {
 	if len(b.Keyring) > 0 {
 		keyring = b.Keyring
 	}
+	if err = utils.ValidateCommandArg("Keyring", keyring); err != nil {
+		AbortWithJSONError(c, 400, err)
+		return
+	}
 	args = append(args, "--keyring", keyring)
 	if len(b.Keyserver) > 0 {
+		if err = utils.ValidateCommandArg("Keyserver", b.Keyserver); err != nil {
+			AbortWithJSONError(c, 400, err)
+			return
+		}
 		args = append(args, "--keyserver", b.Keyserver)
 	}
 	if len(b.GpgKeyArmor) > 0 {
@@ -110,6 +118,12 @@ func apiGPGAddKey(c *gin.Context) {
 	}
 	if len(b.GpgKeyID) > 0 {
 		keys := strings.Fields(b.GpgKeyID)
+		for _, key := range keys {
+			if err = utils.ValidateCommandArg("GpgKeyID", key); err != nil {
+				AbortWithJSONError(c, 400, err)
+				return
+			}
+		}
 		args = append(args, "--recv-keys")
 		args = append(args, keys...)
 	}
@@ -149,6 +163,10 @@ func apiGPGAddKey(c *gin.Context) {
 func apiGPGListKeys(c *gin.Context) {
 	keyring := c.DefaultQuery("keyring", "trustedkeys.gpg")
 	keyring = utils.SanitizePath(keyring)
+	if err := utils.ValidateCommandArg("keyring", keyring); err != nil {
+		AbortWithJSONError(c, 400, err)
+		return
+	}
 
 	finder := pgp.GPGDefaultFinder()
 	gpg, _, err := finder.FindGPG()
@@ -220,6 +238,13 @@ func apiGPGDeleteKey(c *gin.Context) {
 	keyring := "trustedkeys.gpg"
 	if len(b.Keyring) > 0 {
 		keyring = b.Keyring
+	}
+
+	for name, value := range map[string]string{"Keyring": keyring, "GpgKeyID": b.GpgKeyID} {
+		if err = utils.ValidateCommandArg(name, value); err != nil {
+			AbortWithJSONError(c, 400, err)
+			return
+		}
 	}
 
 	args = append(args, "--keyring", keyring)

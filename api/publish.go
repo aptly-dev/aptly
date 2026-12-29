@@ -54,7 +54,18 @@ func getSigner(options *signingParams) (pgp.Signer, error) {
 		multiGpgKeys = context.Config().GpgKeys
 	}
 	for _, gpgKey := range multiGpgKeys {
+		if err := utils.ValidateCommandArg("GpgKey", gpgKey); err != nil {
+			return nil, err
+		}
 		signer.SetKey(gpgKey)
+	}
+	for name, value := range map[string]string{"Keyring": options.Keyring, "SecretKeyring": options.SecretKeyring, "PassphraseFile": options.PassphraseFile} {
+		if value == "" {
+			continue
+		}
+		if err := utils.ValidateCommandArg(name, value); err != nil {
+			return nil, err
+		}
 	}
 	signer.SetKeyRing(options.Keyring, options.SecretKeyring)
 	signer.SetPassphrase(options.Passphrase, options.PassphraseFile)
