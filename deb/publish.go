@@ -925,6 +925,10 @@ func (p *PublishedRepo) Publish(packagePool aptly.PackagePool, publishedStorageP
 		}
 	}
 
+	if !isSafeRelativePath(p.Distribution) {
+		return fmt.Errorf("distribution %q is not a valid directory name", p.Distribution)
+	}
+
 	for _, component := range p.Components() {
 		if !isSafeRelativePath(component) {
 			return fmt.Errorf("component %q is not a valid directory name", component)
