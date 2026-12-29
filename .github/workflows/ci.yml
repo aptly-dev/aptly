@@ -14,7 +14,7 @@ env:
 
 jobs:
   unit-test:
-    name: "Unit Tests"
+    name: "2a) Unit Tests"
     runs-on: ubuntu-22.04
     continue-on-error: false
     timeout-minutes: 30
@@ -62,8 +62,43 @@ jobs:
           name: unit-tests-coverage
           path: out/
 
+  lint:
+    name: "1) Lint"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - name: "Checkout Repository"
+        uses: actions/checkout@v7
+
+      - name: "Read Go Version"
+        run: |
+          echo "GOVER=$(sed -n 's/^go \(.*\)/\1/p' go.mod)" >> $GITHUB_OUTPUT
+        id: goversion
+
+      - name: "Setup Go"
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ steps.goversion.outputs.GOVER }}
+
+      - name: "Create VERSION file"
+        run: |
+          make -s version | tr -d '\n' > VERSION
+
+      - name: "Install and initialize swagger"
+        run: |
+          go install github.com/swaggo/swag/cmd/swag@latest
+          swag init -q --propertyStrategy pascalcase --markdownFiles docs
+
+      - name: "golangci-lint"
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.12.2
+          args: --timeout=10m
+
   test:
-    name: "System Test"
+    name: "2b) System Tests"
     runs-on: ubuntu-22.04
     continue-on-error: false
     timeout-minutes: 30
@@ -157,6 +192,7 @@ jobs:
     continue-on-error: false
     timeout-minutes: 30
     needs:
+      - lint
       - unit-test
       - test
     steps:
