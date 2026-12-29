@@ -1,0 +1,3 @@
+Config file not found, creating default config at ${HOME}/.aptly.conf
+
+No mirrors found, create one with `aptly mirror create ...`.

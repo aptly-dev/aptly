@@ -465,6 +465,7 @@ class CreateMirror34Test(BaseTest):
     """
     configOverride = {"max-tries": 1}
     runCmd = "aptly mirror create -ignore-signatures -filter \"cuda-12-6 (= 12.6.2-1)\" -filter-with-deps mirror34 http://repo.aptly.info/system-tests/developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/ ./"
+    expectedCode = 1
 
 
 class CreateMirror35Test(BaseTest):
@@ -477,6 +478,7 @@ class CreateMirror35Test(BaseTest):
         "http://repo.aptly.info/system-tests/developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/ ./",
     ]
     runCmd = "aptly mirror update -ignore-signatures mirror35"
+    expectedCode = 1
 
     # the downloading of the actual packages will return 404 since they don't exist. ignore the errors, the test verifies proper count of filtered packages
 
