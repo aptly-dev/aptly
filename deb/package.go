@@ -754,15 +754,7 @@ func isHexChecksum(s string, length int) bool {
 	if s == "" {
 		return true
 	}
-	if len(s) != length {
-		return false
-	}
-	for _, r := range s {
-		if !strings.ContainsRune("0123456789abcdefABCDEF", r) {
-			return false
-		}
-	}
-	return true
+	return len(s) == length && utils.IsHex(s)
 }
 
 // Validate checks that package metadata used to build file system paths and pool locations

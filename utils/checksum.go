@@ -12,6 +12,16 @@ import (
 	"slices"
 )
 
+// IsHex checks that s consists only of hex digits, e.g. so that it is safe as a pool path component
+func IsHex(s string) bool {
+	for _, r := range s {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F') {
+			return false
+		}
+	}
+	return true
+}
+
 // MD5ChecksumForFile computes just the MD5 hash and not all the others
 func MD5ChecksumForFile(path string) (string, error) {
 	file, err := os.Open(path)
