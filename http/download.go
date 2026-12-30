@@ -54,6 +54,9 @@ func NewDownloaderWithJfrogAuth(downLimit int64, maxTries int, progress aptly.Pr
 	transport.ExpectContinueTimeout = http.DefaultTransport.(*http.Transport).ExpectContinueTimeout
 	transport.DisableCompression = true
 	initTransport(&transport)
+	if forceConnectEnabled() {
+		useForceConnect(&transport)
+	}
 	transport.RegisterProtocol("ftp", &protocol.FTPRoundTripper{})
 	transport.RegisterProtocol("ar+https", NewGCPRoundTripper(&transport))
 
