@@ -2,6 +2,7 @@ package deb
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -125,15 +126,20 @@ func (s *UploadFilesSuite) TestFailedUploadIsReported(c *C) {
 
 type failingSigner struct {
 	indexFilesSigner
+
+	detachedSignErr error
 }
 
-func (s *failingSigner) ClearSign(_, _ string) error { return errors.New("no key") }
+func (s *failingSigner) DetachedSign(_, _ string) error { return s.detachedSignErr }
+func (s *failingSigner) ClearSign(_, _ string) error    { return errors.New("no key") }
 
 func (s *UploadFilesSuite) TestNothingIsUploadedWhenSigningFails(c *C) {
 	storage := &uploadRecordingStorage{}
 	files := newUploadFiles(c, storage)
 
 	c.Assert(files.ReleaseFile().Finalize(&failingSigner{}), ErrorMatches, "unable to clearsign file: no key")
+	c.Assert(files.ReleaseFile().Finalize(&failingSigner{detachedSignErr: errors.New("no agent")}),
+		ErrorMatches, "unable to detached sign file: no agent")
 	c.Check(storage.uploaded, HasLen, 0)
 }
 
@@ -168,4 +174,79 @@ func (s *UploadFilesSuite) TestUploadsGoAheadOfFilesStillToPrepare(c *C) {
 		"prepare", "upload", "upload",
 		"prepare", "upload", "upload",
 	})
+}
+
+func (s *UploadFilesSuite) TestEmptyDiscardableFileIsNotUploaded(c *C) {
+	storage := &uploadRecordingStorage{}
+	files := newUploadFiles(c, storage)
+	files.ContentsIndex("main", "amd64", false)
+
+	c.Assert(files.FinalizeAll(nil, nil), IsNil)
+	c.Check(storage.uploaded, HasLen, 0)
+}
+
+func (s *UploadFilesSuite) TestNothingIsUploadedWhenTheTempFileIsUnusable(c *C) {
+	storage := &uploadRecordingStorage{}
+	files := newUploadFiles(c, storage)
+
+	unwritable := files.PackageIndex("main", "amd64", false, false, "squeeze")
+	w, err := unwritable.BufWriter()
+	c.Assert(err, IsNil)
+	_, err = w.WriteString("Package: a\n")
+	c.Assert(err, IsNil)
+	c.Assert(unwritable.tempFile.Close(), IsNil)
+	c.Check(unwritable.Finalize(nil), ErrorMatches, "unable to write to index file: .*")
+
+	uncompressable := files.PackageIndex("main", "arm64", false, false, "squeeze")
+	_, err = uncompressable.BufWriter()
+	c.Assert(err, IsNil)
+	c.Assert(os.Mkdir(uncompressable.tempFilename+".gz", 0755), IsNil)
+	c.Check(uncompressable.Finalize(nil), ErrorMatches, "unable to compress index file: .*")
+
+	missing := files.ReleaseIndex("main", "amd64", false)
+	_, err = missing.BufWriter()
+	c.Assert(err, IsNil)
+	c.Assert(os.Remove(missing.tempFilename), IsNil)
+	c.Check(missing.Finalize(nil), ErrorMatches, "unable to collect checksums: .*")
+
+	c.Check(storage.uploaded, HasLen, 0)
+}
+
+type failingMkDirStorage struct {
+	uploadRecordingStorage
+
+	failMkDir string
+}
+
+func (s *failingMkDirStorage) MkDir(path string) error {
+	if strings.HasSuffix(path, s.failMkDir) {
+		return errors.New("mkdir refused")
+	}
+	return nil
+}
+
+func (s *UploadFilesSuite) TestNothingIsUploadedWhenADirectoryCannotBeCreated(c *C) {
+	for _, dir := range []string{"binary-amd64", "SHA256"} {
+		storage := &failingMkDirStorage{failMkDir: dir}
+		files := newIndexFiles(storage, "dists/squeeze", c.MkDir(), ".tmp", true, []string{"SHA256"}, true)
+		files.PackageIndex("main", "amd64", false, false, "squeeze")
+
+		c.Check(files.FinalizeAll(nil, nil), ErrorMatches, "unable to create dir: mkdir refused")
+		c.Check(storage.uploaded, HasLen, 0)
+	}
+}
+
+func (s *UploadFilesSuite) TestByHashFailuresAreReported(c *C) {
+	storage := &uploadRecordingStorage{}
+	storage.fileExists = func(string) (bool, error) { return false, errors.New("no access") }
+
+	files := newIndexFiles(storage, "dists/squeeze", c.MkDir(), ".tmp", true, []string{"SHA3"}, true)
+	files.PackageIndex("main", "amd64", false, false, "squeeze")
+	c.Check(files.FinalizeAll(nil, nil), ErrorMatches, `unknown Acquire-By-Hash algorithm "SHA3".*`)
+	c.Check(storage.uploaded, HasLen, 0)
+
+	files = newIndexFiles(storage, "dists/squeeze", c.MkDir(), ".tmp", true, []string{"SHA256"}, true)
+	files.PackageIndex("main", "amd64", false, false, "squeeze")
+	c.Check(files.FinalizeAll(nil, nil), ErrorMatches, "unable to build hash file: .*no access")
+	c.Check(storage.uploaded, HasLen, 2)
 }

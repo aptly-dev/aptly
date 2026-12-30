@@ -133,12 +133,13 @@ func (file *indexFile) prepare(signer pgp.Signer) (uploads []func() error, err e
 		return nil, fmt.Errorf("unable to create dir: %s", err)
 	}
 
+	var byHashAlgorithms []string
 	if file.acquireByHash {
-		algorithms, algErr := file.parent.hashAlgorithms()
-		if algErr != nil {
-			return nil, algErr
+		byHashAlgorithms, err = file.parent.hashAlgorithms()
+		if err != nil {
+			return nil, err
 		}
-		for _, hash := range algorithms {
+		for _, hash := range byHashAlgorithms {
 			err = file.parent.publishedStorage.MkDir(filepath.Join(filedir, "by-hash", hash))
 			if err != nil {
 				return nil, fmt.Errorf("unable to create dir: %s", err)
@@ -154,7 +155,7 @@ func (file *indexFile) prepare(signer pgp.Signer) (uploads []func() error, err e
 			)
 		}
 
-		uploads = append(uploads, func() error { return file.upload(ext) })
+		uploads = append(uploads, func() error { return file.upload(ext, byHashAlgorithms) })
 	}
 
 	if signer != nil {
@@ -209,19 +210,15 @@ func (file *indexFile) putFile(relativePath, sourceFilename string) error {
 }
 
 // upload publishes one variant of the index file, followed by its Acquire-By-Hash entries.
-func (file *indexFile) upload(ext string) error {
+func (file *indexFile) upload(ext string, byHashAlgorithms []string) error {
 	err := file.putFile(file.relativePath+file.parent.suffix+ext, file.tempFilename+ext)
-	if err != nil || !file.acquireByHash {
+	if err != nil {
 		return err
 	}
 
 	sums := file.parent.generatedFile(file.relativePath + ext)
 	all := map[string]string{"SHA512": sums.SHA512, "SHA256": sums.SHA256, "SHA1": sums.SHA1, "MD5Sum": sums.MD5}
-	algorithms, err := file.parent.hashAlgorithms()
-	if err != nil {
-		return err
-	}
-	for _, hash := range algorithms {
+	for _, hash := range byHashAlgorithms {
 		err = packageIndexByHash(file, ext, hash, all[hash])
 		if err != nil {
 			return fmt.Errorf("unable to build hash file: %s", err)
