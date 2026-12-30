@@ -166,6 +166,10 @@ func (g *GoSigner) Init() error {
 		}
 	}
 
+	if g.signer.PrivateKey == nil {
+		return errors.New("selected signing key has no private key")
+	}
+
 	if g.signer.PrivateKey.Encrypted {
 		i := 0
 		for name := range g.signer.Identities {
@@ -531,7 +535,19 @@ func loadKeyRing(name string, ignoreMissing bool, out Output) (openpgp.EntityLis
 		_ = f.Close()
 	}()
 
-	return openpgp.ReadKeyRing(f)
+	contents, err := io.ReadAll(f)
+	if err != nil {
+		return nil, err
+	}
+
+	if isKeybox(contents) {
+		contents, err = extractOpenPGPFromKeybox(contents)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return openpgp.ReadKeyRing(bytes.NewReader(contents))
 }
 
 func init() {
