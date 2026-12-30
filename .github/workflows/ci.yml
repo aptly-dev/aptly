@@ -277,7 +277,7 @@ jobs:
           path: out/
 
   coverage:
-    name: "3) Upload Coverage"
+    name: "Upload Coverage"
     runs-on: ubuntu-latest
     continue-on-error: false
     timeout-minutes: 30
