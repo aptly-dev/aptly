@@ -94,6 +94,9 @@ def run(include_long_tests=False, capture_results=False, tests=None, filters=Non
                 selected.append((test, testModule, o))
 
     total = len(selected)
+    # on a terminal " ... " is shown while the test runs and then overwritten with the result
+    tty = orig_stdout.isatty()
+    back = "\b\b\b\b" if tty else ""
     width = len(str(total))
 
     sys.stdout = testout
@@ -108,7 +111,8 @@ def run(include_long_tests=False, capture_results=False, tests=None, filters=Non
 
         lastBase = newBase
 
-        orig_stdout.write("[%*d/%d] %-13s ➔ %-48s ... " % (width, index, total, test, colored(o.__name__, color="yellow", attrs=["bold"])))
+        name = colored(o.__name__, color="yellow", attrs=["bold"])
+        orig_stdout.write("[%*d/%d] %-13s ➔ %-48s %s" % (width, index, total, test, name, "... " if tty else ""))
         orig_stdout.flush()
 
         t = o()
@@ -153,12 +157,12 @@ def run(include_long_tests=False, capture_results=False, tests=None, filters=Non
         if failed:
             numFailed += 1
             fails.append((test, t, typ, val, tb, testModule))
-            orig_stdout.write(colored("\b\b\b\bFAIL", color="red", attrs=["bold"]) + f"   {duration}\n")
+            orig_stdout.write(colored(back + "FAIL", color="red", attrs=["bold"]) + f"   {duration}\n")
 
             orig_stdout.write(testout.get_contents())
             traceback.print_exception(typ, val, tb, file=orig_stdout)
         else:
-            orig_stdout.write(colored("\b\b\b\bOK", color="green", attrs=["bold"]) + f"   {duration}\n")
+            orig_stdout.write(colored(back + "OK", color="green", attrs=["bold"]) + f"   {duration}\n")
 
         t.shutdown()
 
