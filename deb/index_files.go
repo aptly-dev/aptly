@@ -57,25 +57,45 @@ func (file *indexFile) BufWriter() (*bufio.Writer, error) {
 	return file.w, nil
 }
 
+// Finalize compresses, checksums and signs the index file, then uploads the results in parallel.
 func (file *indexFile) Finalize(signer pgp.Signer) error {
+	pool := newWorkerPool(publishConcurrency(file.parent.publishedStorage))
+	pool.Go(func() error { return file.finalize(signer, pool) })
+	return pool.Wait()
+}
+
+// finalize prepares the file, then queues its uploads on the pool it runs in.
+func (file *indexFile) finalize(signer pgp.Signer, pool *workerPool) error {
+	uploads, err := file.prepare(signer)
+	if err != nil {
+		return err
+	}
+	for _, upload := range uploads {
+		pool.Go(upload)
+	}
+	return nil
+}
+
+// prepare does everything in Finalize but the uploads, which it returns. They are independent of each other.
+func (file *indexFile) prepare(signer pgp.Signer) (uploads []func() error, err error) {
 	if file.w == nil {
 		if file.discardable {
-			return nil
+			return nil, nil
 		}
 		_, _ = file.BufWriter()
 	}
 
-	err := file.w.Flush()
+	err = file.w.Flush()
 	if err != nil {
 		_ = file.tempFile.Close()
-		return fmt.Errorf("unable to write to index file: %s", err)
+		return nil, fmt.Errorf("unable to write to index file: %s", err)
 	}
 
 	if file.compressable {
 		err = utils.CompressFile(file.tempFile, file.onlyGzip || file.parent.skipBz2)
 		if err != nil {
 			_ = file.tempFile.Close()
-			return fmt.Errorf("unable to compress index file: %s", err)
+			return nil, fmt.Errorf("unable to compress index file: %s", err)
 		}
 	}
 
@@ -101,7 +121,7 @@ func (file *indexFile) Finalize(signer pgp.Signer) error {
 
 		checksumInfo, err = utils.ChecksumsForFile(file.tempFilename+ext, nil)
 		if err != nil {
-			return fmt.Errorf("unable to collect checksums: %s", err)
+			return nil, fmt.Errorf("unable to collect checksums: %s", err)
 		}
 		file.parent.recordGeneratedFile(file.relativePath+ext, checksumInfo)
 	}
@@ -110,29 +130,24 @@ func (file *indexFile) Finalize(signer pgp.Signer) error {
 
 	err = file.parent.publishedStorage.MkDir(filedir)
 	if err != nil {
-		return fmt.Errorf("unable to create dir: %s", err)
+		return nil, fmt.Errorf("unable to create dir: %s", err)
 	}
 
+	var byHashAlgorithms []string
 	if file.acquireByHash {
-		algorithms, algErr := file.parent.hashAlgorithms()
-		if algErr != nil {
-			return algErr
+		byHashAlgorithms, err = file.parent.hashAlgorithms()
+		if err != nil {
+			return nil, err
 		}
-		for _, hash := range algorithms {
+		for _, hash := range byHashAlgorithms {
 			err = file.parent.publishedStorage.MkDir(filepath.Join(filedir, "by-hash", hash))
 			if err != nil {
-				return fmt.Errorf("unable to create dir: %s", err)
+				return nil, fmt.Errorf("unable to create dir: %s", err)
 			}
 		}
 	}
 
 	for _, ext := range exts {
-		err = file.parent.publishedStorage.PutFile(filepath.Join(file.parent.basePath, file.relativePath+file.parent.suffix+ext),
-			file.tempFilename+ext)
-		if err != nil {
-			return fmt.Errorf("unable to publish file: %s", err)
-		}
-
 		if file.parent.suffix != "" {
 			file.parent.recordRename(
 				filepath.Join(file.parent.basePath, file.relativePath+file.parent.suffix+ext),
@@ -140,20 +155,7 @@ func (file *indexFile) Finalize(signer pgp.Signer) error {
 			)
 		}
 
-		if file.acquireByHash {
-			sums := file.parent.generatedFile(file.relativePath + ext)
-			all := map[string]string{"SHA512": sums.SHA512, "SHA256": sums.SHA256, "SHA1": sums.SHA1, "MD5Sum": sums.MD5}
-			algorithms, algErr := file.parent.hashAlgorithms()
-			if algErr != nil {
-				return algErr
-			}
-			for _, hash := range algorithms {
-				err = packageIndexByHash(file, ext, hash, all[hash])
-				if err != nil {
-					return fmt.Errorf("unable to build hash file: %s", err)
-				}
-			}
-		}
+		uploads = append(uploads, func() error { return file.upload(ext, byHashAlgorithms) })
 	}
 
 	if signer != nil {
@@ -161,7 +163,7 @@ func (file *indexFile) Finalize(signer pgp.Signer) error {
 		if file.detachedSign {
 			err = signer.DetachedSign(file.tempFilename, file.tempFilename+gpgExt)
 			if err != nil {
-				return fmt.Errorf("unable to detached sign file: %s", err)
+				return nil, fmt.Errorf("unable to detached sign file: %s", err)
 			}
 
 			if file.parent.suffix != "" {
@@ -171,18 +173,16 @@ func (file *indexFile) Finalize(signer pgp.Signer) error {
 				)
 			}
 
-			err = file.parent.publishedStorage.PutFile(filepath.Join(file.parent.basePath, file.relativePath+file.parent.suffix+gpgExt),
-				file.tempFilename+gpgExt)
-			if err != nil {
-				return fmt.Errorf("unable to publish file: %s", err)
-			}
-
+			uploads = append(uploads, func() error {
+				return file.putFile(file.relativePath+file.parent.suffix+gpgExt, file.tempFilename+gpgExt)
+			})
 		}
 
 		if file.clearSign {
-			err = signer.ClearSign(file.tempFilename, filepath.Join(filepath.Dir(file.tempFilename), "In"+filepath.Base(file.tempFilename)))
+			signedFilename := filepath.Join(filepath.Dir(file.tempFilename), "In"+filepath.Base(file.tempFilename))
+			err = signer.ClearSign(file.tempFilename, signedFilename)
 			if err != nil {
-				return fmt.Errorf("unable to clearsign file: %s", err)
+				return nil, fmt.Errorf("unable to clearsign file: %s", err)
 			}
 
 			if file.parent.suffix != "" {
@@ -192,15 +192,93 @@ func (file *indexFile) Finalize(signer pgp.Signer) error {
 				)
 			}
 
-			err = file.parent.publishedStorage.PutFile(filepath.Join(file.parent.basePath, "In"+file.relativePath+file.parent.suffix),
-				filepath.Join(filepath.Dir(file.tempFilename), "In"+filepath.Base(file.tempFilename)))
-			if err != nil {
-				return fmt.Errorf("unable to publish file: %s", err)
-			}
+			uploads = append(uploads, func() error {
+				return file.putFile("In"+file.relativePath+file.parent.suffix, signedFilename)
+			})
 		}
 	}
 
+	return uploads, nil
+}
+
+func (file *indexFile) putFile(relativePath, sourceFilename string) error {
+	err := file.parent.publishedStorage.PutFile(filepath.Join(file.parent.basePath, relativePath), sourceFilename)
+	if err != nil {
+		return fmt.Errorf("unable to publish file: %s", err)
+	}
 	return nil
+}
+
+// upload publishes one variant of the index file, followed by its Acquire-By-Hash entries.
+func (file *indexFile) upload(ext string, byHashAlgorithms []string) error {
+	err := file.putFile(file.relativePath+file.parent.suffix+ext, file.tempFilename+ext)
+	if err != nil {
+		return err
+	}
+
+	sums := file.parent.generatedFile(file.relativePath + ext)
+	all := map[string]string{"SHA512": sums.SHA512, "SHA256": sums.SHA256, "SHA1": sums.SHA1, "MD5Sum": sums.MD5}
+	for _, hash := range byHashAlgorithms {
+		err = packageIndexByHash(file, ext, hash, all[hash])
+		if err != nil {
+			return fmt.Errorf("unable to build hash file: %s", err)
+		}
+	}
+	return nil
+}
+
+// workerPool runs jobs, at most limit at a time. All of them run even if one fails; Wait returns the first error.
+// A running job may queue more jobs. The newest job runs first, so uploads go ahead of files still to be compressed.
+type workerPool struct {
+	limit    int
+	wg       sync.WaitGroup
+	mu       sync.Mutex
+	workers  int
+	jobs     []func() error
+	firstErr error
+}
+
+func newWorkerPool(limit int) *workerPool {
+	return &workerPool{limit: limit}
+}
+
+func (pool *workerPool) Go(job func() error) {
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+
+	pool.jobs = append(pool.jobs, job)
+	if pool.workers < pool.limit {
+		pool.workers++
+		pool.wg.Add(1)
+		go pool.work()
+	}
+}
+
+func (pool *workerPool) work() {
+	defer pool.wg.Done()
+
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+
+	for len(pool.jobs) > 0 {
+		last := len(pool.jobs) - 1
+		job := pool.jobs[last]
+		pool.jobs = pool.jobs[:last]
+
+		pool.mu.Unlock()
+		err := job()
+		pool.mu.Lock()
+
+		if err != nil && pool.firstErr == nil {
+			pool.firstErr = err
+		}
+	}
+	pool.workers--
+}
+
+func (pool *workerPool) Wait() error {
+	pool.wg.Wait()
+	return pool.firstErr
 }
 
 // knownHashAlgorithms are the algorithms aptly can write Acquire-By-Hash
@@ -556,41 +634,15 @@ func (files *indexFiles) FinalizeAll(progress aptly.Progress, signer pgp.Signer)
 		parallelFiles = append(parallelFiles, file)
 	}
 
-	if len(parallelFiles) > 0 {
-		workerCount := min(publishConcurrency(files.publishedStorage), len(parallelFiles))
-		jobs := make(chan *indexFile)
-		errs := make(chan error, len(parallelFiles))
-
-		var wg sync.WaitGroup
-		wg.Add(workerCount)
-		for i := 0; i < workerCount; i++ {
-			go func() {
-				defer wg.Done()
-				for file := range jobs {
-					errs <- file.Finalize(nil)
-				}
-			}()
-		}
-
-		for _, file := range parallelFiles {
-			jobs <- file
-		}
-		close(jobs)
-
-		wg.Wait()
-		close(errs)
-
-		for finalizeErr := range errs {
-			if finalizeErr != nil && err == nil {
-				err = finalizeErr
-			}
-			if progress != nil {
-				progress.AddBar(1)
-			}
-		}
-		if err != nil {
-			return err
-		}
+	pool := newWorkerPool(publishConcurrency(files.publishedStorage))
+	for _, file := range parallelFiles {
+		pool.Go(func() error { return file.finalize(nil, pool) })
+	}
+	if err = pool.Wait(); err != nil {
+		return err
+	}
+	if progress != nil {
+		progress.AddBar(len(parallelFiles))
 	}
 
 	for _, file := range serialFiles {
@@ -609,40 +661,15 @@ func (files *indexFiles) FinalizeAll(progress aptly.Progress, signer pgp.Signer)
 }
 
 func (files *indexFiles) RenameFiles() error {
-	type renamePair struct{ oldName, newName string }
-
-	pairs := make([]renamePair, 0, len(files.renameMap))
+	pool := newWorkerPool(publishConcurrency(files.publishedStorage))
 	for oldName, newName := range files.renameMap {
-		pairs = append(pairs, renamePair{oldName, newName})
-	}
-
-	var (
-		wg       sync.WaitGroup
-		mu       sync.Mutex
-		firstErr error
-	)
-	sem := make(chan struct{}, publishConcurrency(files.publishedStorage))
-
-	for _, pair := range pairs {
-		wg.Add(1)
-
-		go func(pair renamePair) {
-			defer wg.Done()
-
-			sem <- struct{}{}
-			defer func() { <-sem }()
-
-			if err := files.publishedStorage.RenameFile(pair.oldName, pair.newName); err != nil {
-				mu.Lock()
-				if firstErr == nil {
-					firstErr = fmt.Errorf("unable to rename: %s", err)
-				}
-				mu.Unlock()
+		pool.Go(func() error {
+			if err := files.publishedStorage.RenameFile(oldName, newName); err != nil {
+				return fmt.Errorf("unable to rename: %s", err)
 			}
-		}(pair)
+			return nil
+		})
 	}
 
-	wg.Wait()
-
-	return firstErr
+	return pool.Wait()
 }
