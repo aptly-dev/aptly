@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"io/ioutil"
 	"log"
 	"os"
 	"os/exec"
@@ -44,12 +43,6 @@ func capitalize(s string) string {
 	return strings.Join(parts, " ")
 }
 
-var authorsS string
-
-func authors() string {
-	return authorsS
-}
-
 func main() {
 	command := cmd.RootCommand()
 	command.UsageLine = "aptly"
@@ -62,23 +55,8 @@ func main() {
 		"findCommand": findCommand,
 		"toUpper":     strings.ToUpper,
 		"capitalize":  capitalize,
-		"authors":     authors,
 	})
 	template.Must(templ.ParseFiles(filepath.Join(filepath.Dir(_File), "aptly.1.ronn.tmpl")))
-
-	authorsF, err := os.Open(filepath.Join(filepath.Dir(_File), "..", "AUTHORS"))
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	authorsB, err := ioutil.ReadAll(authorsF)
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	authorsF.Close()
-
-	authorsS = string(authorsB)
 
 	output, err := os.Create(filepath.Join(filepath.Dir(_File), "aptly.1.ronn"))
 	if err != nil {
@@ -92,10 +70,22 @@ func main() {
 
 	output.Close()
 
-	out, err := exec.Command("ronn", filepath.Join(filepath.Dir(_File), "aptly.1.ronn")).CombinedOutput()
+	// MAN_DATE (YYYY-MM-DD) sets the date in the page footer, for reproducible builds
+	ronnArgs := []string{"--roff"}
+	if date := os.Getenv("MAN_DATE"); date != "" {
+		ronnArgs = append(ronnArgs, "--date="+date)
+	}
+	ronnArgs = append(ronnArgs, filepath.Join(filepath.Dir(_File), "aptly.1.ronn"))
+
+	out, err := exec.Command("ronn", ronnArgs...).CombinedOutput()
 	if err != nil {
 		os.Stdout.Write(out)
 		log.Fatal(err)
+	}
+
+	// MAN_NO_VIEW skips showing the result, for builds and CI
+	if os.Getenv("MAN_NO_VIEW") != "" {
+		return
 	}
 
 	cmd := exec.Command("man", filepath.Join(filepath.Dir(_File), "aptly.1"))

@@ -669,7 +669,8 @@ to proxy all HTTP requests.
 
 If environment variable `SOURCE_DATE_EPOCH` is set to a Unix timestamp,
 `aptly` would use that timestamp for the `Date` and `Valid-Until` fields
-in the `Release` file when publishing. This enables reproducible builds
+in the `Release` file when publishing, and as the creation time of the
+`Release.gpg` and `InRelease` signatures. This enables reproducible builds
 as specified by https://reproducible-builds.org/specs/source-date-epoch/.
 
 ## RETURN VALUES
@@ -687,7 +688,7 @@ as specified by https://reproducible-builds.org/specs/source-date-epoch/.
 
 ## AUTHORS
 
-{{authors}}
+List of contributors: https://github.com/aptly-dev/aptly/graphs/contributors
 
 {{end}}
 

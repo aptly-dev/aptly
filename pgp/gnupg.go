@@ -97,7 +97,8 @@ func (g *GpgSigner) gpgArgs() []string {
 
 	if epoch := os.Getenv("SOURCE_DATE_EPOCH"); epoch != "" {
 		if _, err := strconv.ParseInt(epoch, 10, 64); err == nil {
-			args = append(args, "--faked-system-time", epoch)
+			// trailing "!" freezes the clock, otherwise gpg lets it run from epoch
+			args = append(args, "--faked-system-time", epoch+"!")
 		}
 	}
 

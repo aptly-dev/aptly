@@ -14,7 +14,16 @@ type Error struct {
 
 // Error returns HTTP error message
 func (e *Error) Error() string {
-	return fmt.Sprintf("HTTP code %d while fetching %s", e.Code, e.URL)
+	return fmt.Sprintf("HTTP code %d while fetching %s", e.Code, redactURL(e.URL))
+}
+
+// redactURL replaces the password in rawURL, so it can be printed
+func redactURL(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+	return u.Redacted()
 }
 
 // NoCandidateFoundError indicates that now candidate of given url could be found
@@ -24,5 +33,5 @@ type NoCandidateFoundError struct {
 
 // Error message
 func (e *NoCandidateFoundError) Error() string {
-	return fmt.Sprintf("no candidates for %s found", e.URL)
+	return fmt.Sprintf("no candidates for %s found", e.URL.Redacted())
 }

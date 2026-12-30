@@ -2,9 +2,11 @@ package cmd
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/aptly-dev/aptly/deb"
 	"github.com/aptly-dev/aptly/query"
+	"github.com/aptly-dev/aptly/utils"
 	"github.com/smira/commander"
 	"github.com/smira/flag"
 )
@@ -54,7 +56,15 @@ func aptlyRepoRemove(cmd *commander.Command, args []string) error {
 		return fmt.Errorf("unable to remove: %s", err)
 	}
 
+	var architectures []string
+	if value := context.GlobalFlags().Lookup("architectures").Value.String(); value != "" {
+		architectures = strings.Split(value, ",")
+	}
+
 	_ = toRemove.ForEach(func(p *deb.Package) error {
+		if len(architectures) > 0 && !utils.StrSliceHasItem(architectures, p.Architecture) {
+			return nil
+		}
 		list.Remove(p)
 		context.Progress().ColoredPrintf("@r[-]@| %s removed", p)
 		return nil

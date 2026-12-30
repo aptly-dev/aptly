@@ -8,7 +8,9 @@ GOOS=$(shell go env GOHOSTOS)
 GOARCH=$(shell go env GOHOSTARCH)
 
 export PODMAN_USERNS = keep-id
-DOCKER_RUN = docker run --security-opt label=disable --user 0:0 --rm -v ${PWD}:/work/src
+# interactive with a tty only when run from a terminal: Ctrl-C reaches the processes in the container,
+# and the system tests overwrite " ..." with the result
+DOCKER_RUN = docker run --security-opt label=disable --user 0:0 --rm -v ${PWD}:/work/src $$(test -t 0 && test -t 2 && echo -it)
 
 # Setting TZ for certificates
 export TZ=UTC
@@ -160,7 +162,7 @@ dpkg: prepare swagger  ## Build debian packages
 	mkdir -p build && mv ../*.deb build/ ; \
 	cd build && ls -l *.deb
 
-binaries: prepare swagger  ## Build binary releases (FreeBSD, macOS, Linux generic)
+binaries: prepare swagger man-build  ## Build binary releases (FreeBSD, macOS, Linux generic)
 	# build aptly
 	GOOS=$(GOOS) GOARCH=$(GOARCH) go build -o build/tmp/aptly -ldflags='-extldflags=-static'
 	# install
@@ -168,7 +170,7 @@ binaries: prepare swagger  ## Build binary releases (FreeBSD, macOS, Linux gener
 	@cp man/aptly.1 build/tmp/man/
 	@cp completion.d/aptly build/tmp/completion/bash_completion.d/
 	@cp completion.d/_aptly build/tmp/completion/zsh/vendor-completions/
-	@cp README.rst LICENSE AUTHORS build/tmp/
+	@cp README.rst LICENSE build/tmp/
 	@gzip -f build/tmp/man/aptly.1
 	@path="aptly_$(VERSION)_$(GOOS)_$(GOARCH)"; \
 	rm -rf "build/$$path"; \
@@ -180,22 +182,22 @@ binaries: prepare swagger  ## Build binary releases (FreeBSD, macOS, Linux gener
 	rm -rf "$$path"
 
 docker-image:  ## Build aptly-dev docker image
-	@docker build -f system/Dockerfile . -t aptly-dev
+	@docker build -f docker/ci.Dockerfile --build-arg GOLANGCI_LINT_VERSION=$(strip $(GOLANGCI_LINT_VERSION)) . -t aptly-dev
 
 docker-image-no-cache:  ## Build aptly-dev docker image (no cache)
-	@docker build --no-cache -f system/Dockerfile . -t aptly-dev
+	@docker build --no-cache -f docker/ci.Dockerfile --build-arg GOLANGCI_LINT_VERSION=$(strip $(GOLANGCI_LINT_VERSION)) . -t aptly-dev
 
 docker-build:  ## Build aptly in docker container
-	@$(DOCKER_RUN) -t aptly-dev /work/src/system/docker-wrapper build
+	@$(DOCKER_RUN) aptly-dev /work/src/system/docker-wrapper build
 
 docker-shell:  ## Run aptly and other commands in docker container
 	@$(DOCKER_RUN) -it -p 3142:3142 aptly-dev /work/src/system/docker-wrapper || true
 
 docker-deb:  ## Build debian packages in docker container
-	@$(DOCKER_RUN) -t aptly-dev /work/src/system/docker-wrapper dpkg DEBARCH=amd64
+	@$(DOCKER_RUN) aptly-dev /work/src/system/docker-wrapper dpkg DEBARCH=amd64
 
 docker-unit-test:  ## Run unit tests in docker container (add TEST=regex to specify which tests to run)
-	$(DOCKER_RUN) -t --tmpfs /smallfs:rw,size=1m aptly-dev /work/src/system/docker-wrapper \
+	$(DOCKER_RUN) --tmpfs /smallfs:rw,size=1m aptly-dev /work/src/system/docker-wrapper \
 		azurite-start \
 		AZURE_STORAGE_ENDPOINT=http://127.0.0.1:10000/devstoreaccount1 \
 		AZURE_STORAGE_ACCOUNT=devstoreaccount1 \
@@ -203,42 +205,58 @@ docker-unit-test:  ## Run unit tests in docker container (add TEST=regex to spec
 		test TEST=$(TEST) \
 		azurite-stop
 
-docker-system-test:  ## Run system tests in docker container (add TEST=t04_mirror or TEST=UpdateMirror26Test to run only specific tests)
-	@$(DOCKER_RUN) -t aptly-dev /work/src/system/docker-wrapper \
+docker-system-test:  ## Run system tests in docker container (add TEST=t04_mirror or TEST=UpdateMirror26Test to run only specific tests, DOCKER_COVERAGE_DIR=out/coverage to keep coverage in the checkout)
+	@$(DOCKER_RUN) aptly-dev /work/src/system/docker-wrapper \
 		azurite-start \
 		AZURE_STORAGE_ENDPOINT=http://127.0.0.1:10000/devstoreaccount1 \
 		AZURE_STORAGE_ACCOUNT=devstoreaccount1 \
 		AZURE_STORAGE_ACCESS_KEY="Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==" \
 		AWS_ACCESS_KEY_ID=$(AWS_ACCESS_KEY_ID) \
 		AWS_SECRET_ACCESS_KEY=$(AWS_SECRET_ACCESS_KEY) \
+		JFROG_URL=$(JFROG_URL) \
+		JFROG_USERNAME=$(JFROG_USERNAME) \
+		JFROG_PASSWORD=$(JFROG_PASSWORD) \
+		NO_FTP_ACCESS=$(NO_FTP_ACCESS) \
+		$(if $(DOCKER_COVERAGE_DIR),COVERAGE_DIR=/work/src/$(DOCKER_COVERAGE_DIR)) \
 		system-test TEST=$(TEST) CAPTURE=$(CAPTURE) COVERAGE_SKIP=$(COVERAGE_SKIP) \
 		azurite-stop
+
+docker-flake8:  ## Run flake8 on system test python files in docker container
+	@$(DOCKER_RUN) aptly-dev /work/src/system/docker-wrapper flake8
+
+docker-bench:  ## Run benchmark in docker container
+	@$(DOCKER_RUN) aptly-dev /work/src/system/docker-wrapper bench
 
 docker-serve:  ## Run development server (auto recompiling) on http://localhost:3142
 	@$(DOCKER_RUN) -it -p 3142:3142 -v /tmp/cache-go-aptly:/var/lib/aptly/.cache/go-build aptly-dev /work/src/system/docker-wrapper serve || true
 
 docker-lint:  ## Run golangci-lint in docker container
-	@$(DOCKER_RUN) -t aptly-dev /work/src/system/docker-wrapper lint
+	@$(DOCKER_RUN) aptly-dev /work/src/system/docker-wrapper lint
 
 docker-binaries:  ## Build binary releases (FreeBSD, macOS, Linux generic) in docker container
-	@$(DOCKER_RUN) -t aptly-dev /work/src/system/docker-wrapper binaries
+	@$(DOCKER_RUN) aptly-dev /work/src/system/docker-wrapper binaries
 
 docker-man:  ## Create man page in docker container
-	@$(DOCKER_RUN) -t aptly-dev /work/src/system/docker-wrapper man
+	@$(DOCKER_RUN) aptly-dev /work/src/system/docker-wrapper man-build
 
 mem.png: mem.dat mem.gp
 	gnuplot mem.gp
 	open mem.png
 
-man:  ## Create man pages
+man:  ## Create man pages and show the result (needs ronn)
 	make -C man
+
+man-build:  ## Create man pages (needs ronn), date from the last commit
+	# runs on the build host, also when cross building
+	MAN_DATE=`git show -s --format=%cs` make -C man build GOOS= GOARCH= CC=
 
 clean:  ## remove local build and module cache
 	# Clean all generated and build files
 	test ! -e .go || find .go/ -type d ! -perm -u=w -exec chmod u+w {} \;
 	rm -rf .go/
 	rm -rf build/ obj-*-linux-gnu* tmp/
+	rm -f man/aptly.1 man/aptly.1.ronn
 	rm -f unit.out aptly.test VERSION docs/docs.go docs/swagger.json docs/swagger.yaml docs/swagger.conf
 	find system/ -type d -name __pycache__ -exec rm -rf {} \; 2>/dev/null || true
 
-.PHONY: help man prepare swagger version binaries build docker-release docker-system-test docker-unit-test docker-lint docker-build docker-image docker-man docker-shell docker-serve clean releasetype dpkg serve flake8
+.PHONY: help man man-build prepare swagger version binaries build docker-release docker-system-test docker-unit-test docker-lint docker-build docker-image docker-man docker-shell docker-serve clean releasetype dpkg serve flake8

@@ -4,6 +4,16 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      ci-image:
+        description: Build and push the CI image (overwrites the trixie tag for all branches)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  packages: read
 
 defaults:
   run:
@@ -11,11 +21,109 @@ defaults:
 
 env:
   DEBIAN_FRONTEND: noninteractive
+  # built and pushed by the manual job "CI Image"
+  CI_IMAGE: ghcr.io/aptly-dev/aptly/aptly-dev:trixie
 
 jobs:
+  ci-image:
+    name: "CI Image"
+    if: github.event_name == 'workflow_dispatch' && inputs.ci-image  # manual only
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: "Checkout Repository"
+        uses: actions/checkout@v7
+
+      - name: "Build"
+        run: |
+          make docker-image
+          docker tag aptly-dev "$CI_IMAGE"
+
+      - name: "Log in to GitHub Container Registry"
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: "Push"
+        run: |
+          docker push "$CI_IMAGE"
+          printf '### Pushed image\n\n* `%s`\n' "$CI_IMAGE" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "Cleanup"
+        if: always()
+        run: docker rmi -f "$CI_IMAGE" aptly-dev || true
+
+  lint:
+    name: "1) Lint"
+    # PRs from branches of this repository already run on push
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: "Checkout Repository"
+        uses: actions/checkout@v7
+        with:
+          # fetch the whole repo for `git describe` to work
+          fetch-depth: 0
+
+      - name: "Log in to GitHub Container Registry"
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: "Docker Image"
+        run: |
+          docker pull "$CI_IMAGE"
+          docker tag "$CI_IMAGE" aptly-dev
+
+      - name: "golangci-lint"
+        run: |
+          make docker-lint | tee lint.log
+
+      - name: "flake8"
+        if: always()
+        run: |
+          make docker-flake8 | tee flake8.log
+
+      - name: "Lint Summary"
+        if: always()
+        run: |
+          finding=':[0-9]+:[0-9]+: '
+          {
+            echo "### Lint"
+            echo ""
+            for tool in golangci-lint flake8; do
+              log=lint.log
+              [ "$tool" = flake8 ] && log=flake8.log
+              if [ ! -f "$log" ]; then
+                echo "* $tool: no result, did not run"
+                continue
+              fi
+              sed 's/\x1b\[[0-9;]*m//g; s/\r$//' "$log" > "$log.txt"
+              n=$(grep -cE "$finding" "$log.txt" || true)
+              if [ "$n" -eq 0 ]; then
+                echo "* $tool: no findings"
+              else
+                echo "* $tool: $n findings"
+                echo ""
+                echo '```'
+                grep -E "$finding" "$log.txt" | head -50
+                echo '```'
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
   unit-test:
-    name: "Unit Tests"
-    runs-on: ubuntu-22.04
+    name: "2a) Unit Tests"
+    # PRs from branches of this repository already run on push
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
     continue-on-error: false
     timeout-minutes: 30
     steps:
@@ -24,85 +132,144 @@ jobs:
         with:
           # fetch the whole repo for `git describe` to work
           fetch-depth: 0
+      - name: "Log in to GitHub Container Registry"
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: "Docker Image"
         run: |
-          make docker-image
+          docker pull "$CI_IMAGE"
+          docker tag "$CI_IMAGE" aptly-dev
       - name: "Unit Tests"
         run: |
-          make docker-unit-test
+          make docker-unit-test | tee unit-test.log
           mkdir -p out/coverage
           mv unit.out out/coverage/
+
+      - name: "Unit Test Summary"
+        if: always()
+        run: |
+          test -f unit-test.log || exit 0
+          sed 's/\x1b\[[0-9;]*m//g' unit-test.log > unit-test.txt
+          {
+            echo "### Unit Tests"
+            echo ""
+            echo "* Packages ok: $(grep -c '^ok ' unit-test.txt || true), failed: $(grep -c '^FAIL[[:space:]]github.com/' unit-test.txt || true)"
+            if [ -f out/coverage/unit.out ]; then
+              echo "* Coverage (all packages): $(awk 'NR > 1 { all += $2; if ($3 > 0) hit += $2 } END { if (all) printf "%.1f%%", 100 * hit / all }' out/coverage/unit.out)"
+            fi
+            if grep -q '^\(FAIL:\|--- FAIL\)' unit-test.txt; then
+              echo ""
+              echo "Failed tests:"
+              echo ""
+              echo '```'
+              grep '^\(FAIL:\|--- FAIL\)' unit-test.txt | head -50
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: "Build Man Page"
+        run: |
+          make docker-man
       - uses: actions/upload-artifact@v7
         with:
           name: unit-tests-coverage
           path: out/
 
+  bench:
+    name: "2b) Benchmark"
+    # PRs from branches of this repository already run on push
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: "Checkout Repository"
+        uses: actions/checkout@v7
+
+      - name: "Log in to GitHub Container Registry"
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: "Docker Image"
+        run: |
+          docker pull "$CI_IMAGE"
+          docker tag "$CI_IMAGE" aptly-dev
+
+      - name: "Run Benchmark"
+        run: |
+          make docker-bench | tee bench.log
+
+      - name: "Benchmark Summary"
+        if: always()
+        run: |
+          test -f bench.log || exit 0
+          {
+            echo "### Benchmark"
+            echo ""
+            echo '```'
+            sed 's/\x1b\[[0-9;]*m//g' bench.log | grep -E '^(Benchmark|goos|goarch|cpu|ok|FAIL)' | head -50
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   test:
-    name: "System Test"
-    runs-on: ubuntu-22.04
+    name: "2c) System Tests"
+    # PRs from branches of this repository already run on push
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
     continue-on-error: false
     timeout-minutes: 30
 
-    env:
-      NO_FTP_ACCESS: yes
-      BOTO_CONFIG: /dev/null
-      GO111MODULE: "on"
-      GOPROXY: "https://proxy.golang.org"
-
     steps:
-      - name: "Install Test Packages"
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends graphviz gnupg2 gpgv2 git gcc make devscripts python3 python3-requests-unixsocket python3-termcolor python3-swiftclient python3-boto python3-azure-storage python3-etcd3 python3-plyvel flake8 faketime dput-ng
-
       - name: "Checkout Repository"
         uses: actions/checkout@v7
         with:
           # fetch the whole repo for `git describe` to work
           fetch-depth: 0
 
-      - name: "Run flake8"
-        run: |
-          make flake8
-
-      - name: "Read Go Version"
-        run: |
-          gover=$(sed -n 's/^go \(.*\)/\1/p' go.mod)
-          echo "Go Version: $gover"
-          echo "GOVER=$gover" >> $GITHUB_OUTPUT
-        id: goversion
-
-      - name: "Setup Go"
-        uses: actions/setup-go@v7
+      - name: "Log in to GitHub Container Registry"
+        uses: docker/login-action@v4
         with:
-          go-version: ${{ steps.goversion.outputs.GOVER }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: "Install Azurite"
-        id: azuright
-        uses: potatoqualitee/azuright@v1.1
-        with:
-          directory: ${{ runner.temp }}
-
-      - name: "Run Benchmark"
+      - name: "Docker Image"
         run: |
-          mkdir -p out/coverage
-          COVERAGE_DIR=$PWD/out/coverage make bench
+          docker pull "$CI_IMAGE"
+          docker tag "$CI_IMAGE" aptly-dev
 
       - name: "Run System Tests"
         env:
-          RUN_LONG_TESTS: 'yes'
-          AZURE_STORAGE_ENDPOINT: "http://127.0.0.1:10000/devstoreaccount1"
-          AZURE_STORAGE_ACCOUNT: "devstoreaccount1"
-          AZURE_STORAGE_ACCESS_KEY: "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw=="
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           JFROG_URL: ${{ secrets.JFROG_URL }}
           JFROG_USERNAME: ${{ secrets.JFROG_USERNAME }}
           JFROG_PASSWORD: ${{ secrets.JFROG_PASSWORD }}
         run: |
-          sudo mkdir -p /srv ; sudo chown runner /srv
           mkdir -p out/coverage
-          COVERAGE_DIR=$PWD/out/coverage make system-test
+          make docker-system-test NO_FTP_ACCESS=yes DOCKER_COVERAGE_DIR=out/coverage | tee system-test.log
+
+      - name: "System Test Summary"
+        if: always()
+        run: |
+          test -f system-test.log || exit 0
+          sed 's/\x1b\[[0-9;]*m//g' system-test.log > system-test.txt
+          {
+            echo "### System Tests"
+            echo ""
+            echo "* $(grep '^TESTS:' system-test.txt | tail -1 | tr -s ' ' || echo 'no result, run aborted')"
+            if grep -q '^FAILURES' system-test.txt; then
+              echo ""
+              echo '```'
+              sed -n '/^FAILURES/,/^$/p' system-test.txt | head -50
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -111,12 +278,14 @@ jobs:
 
   coverage:
     name: "Upload Coverage"
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     continue-on-error: false
     timeout-minutes: 30
     needs:
+      - lint
       - unit-test
       - test
+      - bench
     steps:
       - name: "Checkout Repository"
         uses: actions/checkout@v7
@@ -136,8 +305,17 @@ jobs:
           # go install github.com/wadey/gocovmerge@v0.0.0-20160331181800-b5bfa59ec0ad
           # ~/go/bin/gocovmerge coverage/*.out > coverage.txt
           awk 'FNR==1 && NR!=1 {next} {print}' coverage/*.out > coverage.txt
+          # a block counts once, covered when any run covered it
+          total=$(awk 'NR > 1 { n[$1] = $2; if ($3 > 0) c[$1] = 1 }
+                       END { for (b in n) { all += n[b]; if (b in c) hit += n[b] }; if (all) printf "%.1f%%", 100 * hit / all }' coverage.txt)
+          {
+            echo "### Coverage"
+            echo ""
+            echo "* Unit and system tests combined: $total"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: "Upload Code Coverage"
+        id: codecov
         if: github.actor != 'dependabot[bot]'
         uses: codecov/codecov-action@v7.0.0
         with:
@@ -145,9 +323,16 @@ jobs:
           files: coverage.txt
           fail_ci_if_error: true
 
+      - name: "Codecov Summary"
+        if: always()
+        env:
+          OUTCOME: ${{ steps.codecov.outcome }}
+        run: |
+          echo "* Codecov upload: $OUTCOME (<https://app.codecov.io/gh/$GITHUB_REPOSITORY/commit/$GITHUB_SHA>)" >> "$GITHUB_STEP_SUMMARY"
+
 
   ci-debian-build:
-    name: "Build"
+    name: "Debian Package"
     needs:
       - coverage
     runs-on: ubuntu-latest
@@ -185,7 +370,7 @@ jobs:
       - name: "Install Build Packages"
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends make ca-certificates git curl build-essential devscripts dh-golang jq bash-completion lintian \
+          apt-get install -y --no-install-recommends make ca-certificates git curl build-essential devscripts dh-golang jq bash-completion lintian ronn \
                           binutils-i686-linux-gnu binutils-aarch64-linux-gnu binutils-arm-linux-gnueabihf \
                           libc6-dev-i386-cross libc6-dev-armhf-cross libc6-dev-arm64-cross \
                           gcc-i686-linux-gnu gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu
@@ -268,7 +453,7 @@ jobs:
           retention-days: 7
 
   ci-binary-build:
-    name: "Build"
+    name: "Binary Build"
     needs:
       - coverage
     runs-on: ubuntu-latest
@@ -313,6 +498,11 @@ jobs:
            echo "VERSION=$aptlyver" >> $GITHUB_OUTPUT
         id: releaseversion
 
+      - name: "Install ronn"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ronn
+
       - name: "Build aptly ${{ matrix.goos }}/${{ matrix.goarch }}"
         env:
           GOBIN: /usr/local/bin
@@ -339,6 +529,8 @@ jobs:
 
   gh-release:
     name: "Github Release"
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     continue-on-error: false
     needs: ci-binary-build
@@ -367,7 +559,7 @@ jobs:
           dpkg-parsechangelog -S Changes | tail -n +4 >> out/release-notes.md
 
       - name: "Release"
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: "Aptly Release ${{ steps.releaseversion.outputs.VERSION }}"
           files: "out/**/aptly_*.zip"

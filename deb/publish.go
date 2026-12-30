@@ -925,6 +925,10 @@ func (p *PublishedRepo) Publish(packagePool aptly.PackagePool, publishedStorageP
 		}
 	}
 
+	if !isSafeRelativePath(p.Distribution) {
+		return fmt.Errorf("distribution %q is not a valid directory name", p.Distribution)
+	}
+
 	for _, component := range p.Components() {
 		if !isSafeRelativePath(component) {
 			return fmt.Errorf("component %q is not a valid directory name", component)
@@ -1858,7 +1862,10 @@ func (collection *PublishedRepoCollection) listReferencedFilesByComponent(prefix
 						_ = packageList.ForEach(func(p *Package) error {
 							poolDir, err := p.PoolDirectory()
 							if err != nil {
-								return err
+								if progress != nil {
+									progress.ColoredPrintf("@y[!]@| @!skipping package %q: %s@|", p.String(), err)
+								}
+								return nil
 							}
 
 							for _, f := range p.Files() {
@@ -1996,7 +2003,10 @@ func (collection *PublishedRepoCollection) cleanupPrefixComponentFiles(published
 			_ = packageList.ForEach(func(p *Package) error {
 				poolDir, err := p.PoolDirectory()
 				if err != nil {
-					return err
+					if progress != nil {
+						progress.ColoredPrintf("@y[!]@| @!skipping package %q: %s@|", p.String(), err)
+					}
+					return nil
 				}
 
 				for _, file := range p.Files() {

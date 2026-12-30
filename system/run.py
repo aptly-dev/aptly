@@ -17,6 +17,8 @@ from lib import BaseTest
 from s3_lib import S3Test
 from swift_lib import SwiftTest
 from azure_lib import AzureTest
+from jfrog_lib import JFrogTest
+from gcs_lib import GCSTest
 from api_lib import APITest
 from fs_endpoint_lib import FileSystemEndpointTest
 from testout import TestOut
@@ -50,26 +52,28 @@ def run(include_long_tests=False, capture_results=False, tests=None, filters=Non
     if not coverage_dir and not coverage_skip:
         coverage_dir = mkdtemp(suffix="aptly-coverage")
 
-    failed = False
-    for test in tests:
-        orig_stdout = sys.stdout
-        orig_stderr = sys.stderr
+    orig_stdout = sys.stdout
+    orig_stderr = sys.stderr
+    testout = TestOut()
 
-        # importlib.import_module(test)
+    # collect the tests first, so each line can show its number of the total
+    selected = []
+    for test in tests:
         for fname in sorted(glob.glob(test + "/*.py"), key=natural_key):
             fname = os.path.splitext(os.path.basename(fname))[0]
             if fname == "__init__":
                 continue
 
-            testout = TestOut()
             sys.stdout = testout
             sys.stderr = testout
-
             try:
                 testModule = importlib.import_module(test + "." + fname)
             except Exception as exc:
                 orig_stdout.write(f"error importing: {test + '.' + fname}: {exc}\n")
                 continue
+            finally:
+                sys.stdout = orig_stdout
+                sys.stderr = orig_stderr
 
             testignore = []
             if hasattr(testModule, "TEST_IGNORE"):
@@ -80,93 +84,93 @@ def run(include_long_tests=False, capture_results=False, tests=None, filters=Non
 
                 o = getattr(testModule, name)
                 if not (inspect.isclass(o) and issubclass(o, BaseTest) and o is not BaseTest and
-                        o is not SwiftTest and o is not S3Test and o is not AzureTest and
+                        o is not SwiftTest and o is not S3Test and o is not AzureTest and o is not JFrogTest and o is not GCSTest and
                         o is not APITest and o is not FileSystemEndpointTest):
                     continue
 
-                testout.clear()
-                start_time = time.time()
-
-                newBase = o.__bases__[0]
-                if lastBase is not None and lastBase is not newBase:
-                    lastBase.shutdown_class()
-
-                lastBase = newBase
-
-                if filters:
-                    matches = False
-
-                    for filt in filters:
-                        if fnmatch.fnmatch(o.__name__, filt):
-                            matches = True
-                            break
-
-                    if not matches:
-                        continue
-
-                orig_stdout.write("· %-13s ➔ %-48s ... " % (test, colored(o.__name__, color="yellow", attrs=["bold"])))
-                orig_stdout.flush()
-
-                t = o()
-
-                if t.longTest and not include_long_tests or not t.fixture_available() or t.skipTest:
-                    numSkipped += 1
-                    msg = 'SKIP'
-                    if t.skipTest and t.skipTest is not True:
-                        # If we have a reason to skip, print it
-                        msg += ': ' + t.skipTest
-                    orig_stdout.write(colored(msg + "\n", color="yellow"))
+                if filters and not any(fnmatch.fnmatch(o.__name__, filt) for filt in filters):
                     continue
 
-                numTests += 1
+                selected.append((test, testModule, o))
 
-                failed = False
-                t.captureResults = capture_results
-                t.coverage_dir = coverage_dir
-                typ = None
-                val = None
-                tb = None
-                try:
-                    t.test()
-                except Exception:
-                    typ, val, tb = sys.exc_info()
-                    failed = True
+    total = len(selected)
+    # on a terminal " ... " is shown while the test runs and then overwritten with the result
+    tty = orig_stdout.isatty()
+    back = "\b\b\b\b" if tty else ""
+    width = len(str(total))
 
-                end_time = time.time()
-                execution_time = int(end_time - start_time) + 1
-                minutes = execution_time // 60
-                seconds = execution_time % 60
-                if minutes > 0:
-                    minutes = f"{minutes}m"
-                    if seconds < 10:
-                        seconds = f"0{seconds}"
-                else:
-                    minutes = "  "
-                    if seconds < 10:
-                        seconds = f" {seconds}"
-                duration = f"{minutes}{seconds}s"
+    sys.stdout = testout
+    sys.stderr = testout
+    for index, (test, testModule, o) in enumerate(selected, start=1):
+        testout.clear()
+        start_time = time.time()
 
-                if failed:
-                    numFailed += 1
-                    fails.append((test, t, typ, val, tb, testModule))
-                    orig_stdout.write(colored("\b\b\b\bFAIL", color="red", attrs=["bold"]) + f"   {duration}\n")
+        newBase = o.__bases__[0]
+        if lastBase is not None and lastBase is not newBase:
+            lastBase.shutdown_class()
 
-                    orig_stdout.write(testout.get_contents())
-                    traceback.print_exception(typ, val, tb, file=orig_stdout)
-                else:
-                    orig_stdout.write(colored("\b\b\b\bOK", color="green", attrs=["bold"]) + f"   {duration}\n")
+        lastBase = newBase
 
-                t.shutdown()
+        name = colored(o.__name__, color="yellow", attrs=["bold"])
+        orig_stdout.write("[%*d/%d] %-13s ➔ %-48s %s" % (width, index, total, test, name, "... " if tty else ""))
+        orig_stdout.flush()
 
-                if failed:
-                    break
-            if failed:
-                break
+        t = o()
 
-        sys.stdout = orig_stdout
-        sys.stderr = orig_stderr
+        if t.longTest and not include_long_tests or not t.fixture_available() or t.skipTest:
+            numSkipped += 1
+            msg = 'SKIP'
+            if t.skipTest and t.skipTest is not True:
+                # If we have a reason to skip, print it
+                msg += ': ' + t.skipTest
+            orig_stdout.write(colored(msg + "\n", color="yellow"))
+            continue
+
+        numTests += 1
+
+        failed = False
+        t.captureResults = capture_results
+        t.coverage_dir = coverage_dir
+        typ = None
+        val = None
+        tb = None
+        try:
+            t.test()
+        except Exception:
+            typ, val, tb = sys.exc_info()
+            failed = True
+
+        end_time = time.time()
+        execution_time = int(end_time - start_time) + 1
+        minutes = execution_time // 60
+        seconds = execution_time % 60
+        if minutes > 0:
+            minutes = f"{minutes}m"
+            if seconds < 10:
+                seconds = f"0{seconds}"
+        else:
+            minutes = "  "
+            if seconds < 10:
+                seconds = f" {seconds}"
+        duration = f"{minutes}{seconds}s"
+
+        if failed:
+            numFailed += 1
+            fails.append((test, t, typ, val, tb, testModule))
+            orig_stdout.write(colored(back + "FAIL", color="red", attrs=["bold"]) + f"   {duration}\n")
+
+            orig_stdout.write(testout.get_contents())
+            traceback.print_exception(typ, val, tb, file=orig_stdout)
+        else:
+            orig_stdout.write(colored(back + "OK", color="green", attrs=["bold"]) + f"   {duration}\n")
+
+        t.shutdown()
+
         if failed:
             break
+
+    sys.stdout = orig_stdout
+    sys.stderr = orig_stderr
 
     if lastBase is not None:
         lastBase.shutdown_class()

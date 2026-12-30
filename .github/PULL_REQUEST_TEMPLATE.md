@@ -15,4 +15,3 @@ Fixes #
 - [ ] man page updated (if applicable)
 - [ ] bash completion updated (if applicable)
 - [ ] documentation updated
-- [ ] author name in `AUTHORS`
