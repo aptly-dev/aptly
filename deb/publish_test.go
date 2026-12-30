@@ -1539,6 +1539,116 @@ func (s *PublishedRepoRemoveSuite) TestCleanupPrefixComponentFilesRemovalRouting
 	c.Check(err, ErrorMatches, "single removal failed")
 }
 
+// publishNested publishes given components, puts a package file in each of the component pools and index
+// file in each of the component dists directories
+func (s *PublishedRepoRemoveSuite) publishNested(c *C, distribution string, multiDist bool, components ...string) *PublishedRepo {
+	sources := make([]interface{}, len(components))
+	for i := range sources {
+		sources[i] = s.snap1
+	}
+
+	repo, err := NewPublishedRepo("", "nested", distribution, []string{}, components, sources, s.factory, multiDist)
+	c.Assert(err, IsNil)
+	c.Assert(s.collection.Add(repo, s.reflistCollection), IsNil)
+
+	pool := "nested/pool"
+	if multiDist {
+		pool = filepath.Join(pool, distribution)
+	}
+
+	for _, component := range components {
+		s.putFile(c, filepath.Join("nested/dists", distribution, component, "Packages"))
+		s.putFile(c, filepath.Join(pool, component, "a/app/app.deb"))
+	}
+
+	return repo
+}
+
+func (s *PublishedRepoRemoveSuite) putFile(c *C, path string) {
+	c.Assert(s.publishedStorage.MkDir(filepath.Dir(path)), IsNil)
+	c.Assert(os.WriteFile(filepath.Join(s.root, path), []byte("contents"), 0644), IsNil)
+}
+
+func (s *PublishedRepoRemoveSuite) checkFiles(c *C, prefix string, expected ...string) {
+	existing, err := s.publishedStorage.Filelist(prefix)
+	c.Assert(err, IsNil)
+	c.Check(existing, DeepEquals, append([]string{}, expected...))
+}
+
+func (s *PublishedRepoRemoveSuite) TestCleanupKeepsNestedComponent(c *C) {
+	for _, multiDist := range []bool{false, true} {
+		distribution, pool := "flat", "nested/pool"
+		if multiDist {
+			distribution, pool = "multi", "nested/pool/multi"
+		}
+
+		repo := s.publishNested(c, distribution, multiDist, "main", "main/debug", "main-extra")
+
+		// packages are not referenced, so cleanup of the component removes them, but only its own ones
+		err := s.collection.CleanupPrefixComponentFiles(s.provider, repo, []string{"main"}, s.factory, nil)
+		c.Assert(err, IsNil)
+		s.checkFiles(c, pool, "main-extra/a/app/app.deb", "main/debug/a/app/app.deb")
+
+		s.putFile(c, filepath.Join(pool, "main/a/app/app.deb"))
+		err = s.collection.CleanupPrefixComponentFiles(s.provider, repo, []string{"main/debug"}, s.factory, nil)
+		c.Assert(err, IsNil)
+		s.checkFiles(c, pool, "main-extra/a/app/app.deb", "main/a/app/app.deb")
+
+		c.Assert(s.publishedStorage.RemoveDirs("nested", nil), IsNil)
+	}
+}
+
+func (s *PublishedRepoRemoveSuite) TestCleanupKeepsNestedComponentOfOtherRepo(c *C) {
+	repo := s.publishNested(c, "one", false, "main")
+	s.publishNested(c, "two", false, "main/debug")
+
+	err := s.collection.CleanupPrefixComponentFiles(s.provider, repo, []string{"main"}, s.factory, nil)
+	c.Assert(err, IsNil)
+	s.checkFiles(c, "nested/pool", "main/debug/a/app/app.deb")
+}
+
+func (s *PublishedRepoRemoveSuite) TestCleanupRemovedComponentKeepsNested(c *C) {
+	for _, multiDist := range []bool{false, true} {
+		distribution, pool := "flat", "nested/pool"
+		if multiDist {
+			distribution, pool = "multi", "nested/pool/multi"
+		}
+
+		repo := s.publishNested(c, distribution, multiDist, "main/debug")
+		s.putFile(c, filepath.Join("nested/dists", distribution, "main/Packages"))
+		s.putFile(c, filepath.Join(pool, "main/a/app/app.deb"))
+
+		err := s.collection.CleanupPrefixComponentFiles(s.provider, repo, []string{"main"}, s.factory, nil)
+		c.Assert(err, IsNil)
+		s.checkFiles(c, filepath.Join("nested/dists", distribution), "main/debug/Packages")
+		s.checkFiles(c, pool, "main/debug/a/app/app.deb")
+
+		c.Assert(s.publishedStorage.RemoveDirs("nested", nil), IsNil)
+	}
+}
+
+func (s *PublishedRepoRemoveSuite) TestCleanupRemovedNestedComponent(c *C) {
+	repo := s.publishNested(c, "one", false, "main")
+	s.putFile(c, "nested/dists/one/main/debug/Packages")
+	s.putFile(c, "nested/pool/main/debug/a/app/app.deb")
+
+	err := s.collection.CleanupPrefixComponentFiles(s.provider, repo, []string{"main/debug"}, s.factory, nil)
+	c.Assert(err, IsNil)
+	s.checkFiles(c, "nested/dists/one", "main/Packages")
+	s.checkFiles(c, "nested/pool", "main/a/app/app.deb")
+}
+
+func (s *PublishedRepoRemoveSuite) TestRemoveRepoKeepsNestedComponentOfOtherRepo(c *C) {
+	s.publishNested(c, "one", false, "main", "main/debug", "main/other")
+	s.publishNested(c, "two", false, "main/debug/extra")
+	s.publishNested(c, "three", false, "main/debug/more")
+
+	err := s.collection.Remove(s.provider, "", "nested", "one", s.factory, nil, false, false)
+	c.Assert(err, IsNil)
+	s.checkFiles(c, "nested/dists", "three/main/debug/more/Packages", "two/main/debug/extra/Packages")
+	s.checkFiles(c, "nested/pool", "main/debug/extra/a/app/app.deb", "main/debug/more/a/app/app.deb")
+}
+
 func (s *PublishedRepoRemoveSuite) TestRemoveRepo1and2(c *C) {
 	err := s.collection.Remove(s.provider, "", "ppa", "anaconda", s.factory, nil, false, false)
 	c.Check(err, IsNil)
