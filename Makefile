@@ -8,8 +8,9 @@ GOOS=$(shell go env GOHOSTOS)
 GOARCH=$(shell go env GOHOSTARCH)
 
 export PODMAN_USERNS = keep-id
-# allocate a tty only when the output goes to a terminal (system tests then overwrite " ..." with the result)
-DOCKER_RUN = docker run --security-opt label=disable --user 0:0 --rm -v ${PWD}:/work/src $$(test -t 2 && echo -t)
+# interactive with a tty only when run from a terminal: Ctrl-C reaches the processes in the container,
+# and the system tests overwrite " ..." with the result
+DOCKER_RUN = docker run --security-opt label=disable --user 0:0 --rm -v ${PWD}:/work/src $$(test -t 0 && test -t 2 && echo -it)
 
 # Setting TZ for certificates
 export TZ=UTC
