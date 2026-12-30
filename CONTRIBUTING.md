@@ -144,11 +144,32 @@ In order to run aptly system tests, enter the following:
 make docker-system-test
 ```
 
+To run only one test suite or one test, pass it in `TEST` (one name or pattern per run):
+```
+make docker-system-test TEST=t04_mirror
+make docker-system-test TEST=UpdateMirror26Test
+```
+
+The tests can be stopped with Ctrl-C. To keep the coverage files in the checkout, add
+`DOCKER_COVERAGE_DIR=out/coverage`.
+
 #### Running golangci-lint
 
-In order to run aptly unit tests, run:
+In order to run golangci-lint, run:
 ```
 make docker-lint
+```
+
+#### Running flake8 and the benchmark
+
+To check the system test Python files with flake8, run:
+```
+make docker-flake8
+```
+
+To run the benchmark, run:
+```
+make docker-bench
 ```
 
 #### More info
@@ -162,11 +183,12 @@ This section describes local setup to start contributing to aptly.
 
 #### Dependencies
 
-Building aptly requires go version 1.22.
+Building aptly requires the go version from `go.mod` (currently 1.26).
 
-On Debian bookworm with backports enabled, go can be installed with:
+On Debian trixie, go can be installed with:
 
-    apt install -t bookworm-backports golang-go
+    apt install golang-1.26
+    export PATH=/usr/lib/go-1.26/bin:$PATH
 
 #### Building
 
@@ -202,7 +224,9 @@ The easiest way to run functional tests is to use `make`:
 
     make system-test
 
-This would check all the dependencies and run all the tests. Some tests (S3, Swift) require access credentials to
+This would check all the dependencies and run all the tests. The packages needed by the tests (Python
+modules like `python3-boto3`, `faketime`, the Azure emulator `azurite`, ...) are installed in
+[docker/ci.Dockerfile](docker/ci.Dockerfile). Some tests (S3, Swift) require access credentials to
 be set up in the environment. For example, it needs AWS credentials to run S3 tests (they would be used to publish to S3).
 If credentials are missing, tests would be skipped.
 
