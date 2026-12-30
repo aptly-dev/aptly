@@ -35,6 +35,11 @@ var (
 // NewGrabDownloader creates new expected downloader
 func NewGrabDownloader(downLimit int64, maxTries int, progress aptly.Progress) *GrabDownloader {
 	client := grab.NewClient()
+	if forceConnectEnabled() {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		useForceConnect(transport)
+		client.HTTPClient = &http.Client{Transport: transport}
+	}
 	return &GrabDownloader{
 		client:    client,
 		progress:  progress,

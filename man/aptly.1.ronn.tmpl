@@ -667,6 +667,13 @@ For example, default aptly display format could be presented with the following 
 If environment variable `HTTP_PROXY` is set `aptly` would use its value
 to proxy all HTTP requests.
 
+If environment variable `HTTP_PROXY_FORCE_CONNECT` is set to `true`, `aptly`
+opens every download connection, also for `http://` URLs, as a `CONNECT`
+tunnel through the proxy from `HTTP_PROXY`, for proxies that only accept
+`CONNECT`. Hosts listed in `NO_PROXY` are connected directly, credentials in
+the proxy URL (`http://user:password@proxy:port`) are sent as
+`Proxy-Authorization`.
+
 If environment variable `SOURCE_DATE_EPOCH` is set to a Unix timestamp,
 `aptly` would use that timestamp for the `Date` and `Valid-Until` fields
 in the `Release` file when publishing, and as the creation time of the
