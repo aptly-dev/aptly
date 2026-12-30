@@ -7,23 +7,26 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
+	"time"
 
 	yaml "gopkg.in/yaml.v3"
 )
 
-// AuthType represents the type of authentication to use
-type AuthType string
+// authType is the kind of authentication, given by the fields set in an entry
+type authType int
 
 const (
-	AuthBasic  AuthType = "basic"
-	AuthBearer AuthType = "bearer"
-	AuthHeader AuthType = "header"
+	authBasic authType = iota + 1
+	authBearer
+	authHeader
 )
 
-// CredentialEntry defines authentication credentials for a mirror prefix
+// CredentialEntry defines authentication credentials for a mirror prefix.
+// The fields set select the authentication: username and password for basic
+// auth, token for a bearer token, or headers for custom headers.
 type CredentialEntry struct {
 	Prefix       string            `yaml:"prefix"`
-	Type         AuthType          `yaml:"type"`
 	Username     string            `yaml:"username,omitempty"`
 	UsernameFile string            `yaml:"username_file,omitempty"`
 	Password     string            `yaml:"password,omitempty"`
@@ -33,19 +36,59 @@ type CredentialEntry struct {
 	Headers      map[string]string `yaml:"headers,omitempty"`
 	HeadersFile  string            `yaml:"headers_file,omitempty"`
 
-	prefix *url.URL
+	prefix   *url.URL
+	authType authType
 }
 
 // CredentialStore holds mirror credentials loaded from a YAML file.
 // It matches request URLs against configured prefixes and injects
 // the appropriate Authorization header at request time.
-// The entries are not modified after loading, so no locking is needed.
+// The file is loaded again when its modification time or size changes,
+// so changes apply without a restart.
 type CredentialStore struct {
+	filename string
+
+	mu      sync.Mutex
+	modTime time.Time
+	size    int64
 	entries []CredentialEntry
 }
 
 // NewCredentialStore creates a credential store by loading the given YAML file.
 func NewCredentialStore(filename string) (*CredentialStore, error) {
+	s := &CredentialStore{filename: filename}
+	if err := s.reload(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// reload loads the file again if it changed since the last load.
+func (s *CredentialStore) reload() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	info, err := os.Stat(s.filename)
+	if err != nil {
+		return fmt.Errorf("failed to read credential file %s: %w", s.filename, err)
+	}
+	if s.entries != nil && info.ModTime().Equal(s.modTime) && info.Size() == s.size {
+		return nil
+	}
+
+	entries, err := loadCredentials(s.filename)
+	if err != nil {
+		return err
+	}
+
+	s.entries = entries
+	s.modTime = info.ModTime()
+	s.size = info.Size()
+	return nil
+}
+
+// loadCredentials reads and validates the credential entries of the given YAML file.
+func loadCredentials(filename string) ([]CredentialEntry, error) {
 	data, err := os.ReadFile(filename)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read credential file %s: %w", filename, err)
@@ -59,8 +102,8 @@ func NewCredentialStore(filename string) (*CredentialStore, error) {
 		return nil, fmt.Errorf("failed to parse credential file %s: %w", filename, err)
 	}
 
-	if len(config.Credentials) == 0 {
-		return &CredentialStore{}, nil
+	if config.Credentials == nil {
+		config.Credentials = []CredentialEntry{}
 	}
 
 	// Validate entries
@@ -74,29 +117,39 @@ func NewCredentialStore(filename string) (*CredentialStore, error) {
 			return nil, fmt.Errorf("credential file %s: entry %d (%s): prefix must be a URL like https://host[:port][/path]", filename, i, entry.Prefix)
 		}
 		entry.prefix = prefix
-		if entry.Type != AuthBasic && entry.Type != AuthBearer && entry.Type != AuthHeader {
-			return nil, fmt.Errorf("credential file %s: entry %d (%s): invalid auth type %q", filename, i, entry.Prefix, entry.Type)
+
+		hasUsername := entry.Username != "" || entry.UsernameFile != ""
+		hasPassword := entry.Password != "" || entry.PasswordFile != ""
+		hasToken := entry.Token != "" || entry.TokenFile != ""
+		hasHeaders := len(entry.Headers) > 0 || entry.HeadersFile != ""
+
+		kinds := 0
+		for _, has := range []bool{hasUsername || hasPassword, hasToken, hasHeaders} {
+			if has {
+				kinds++
+			}
 		}
-		switch entry.Type {
-		case AuthBasic:
-			if entry.Username == "" && entry.UsernameFile == "" {
-				return nil, fmt.Errorf("credential file %s: entry %d (%s): username or username_file is required for basic auth", filename, i, entry.Prefix)
+		if kinds != 1 {
+			return nil, fmt.Errorf("credential file %s: entry %d (%s): set exactly one of username/password, token or headers", filename, i, entry.Prefix)
+		}
+
+		switch {
+		case hasToken:
+			entry.authType = authBearer
+		case hasHeaders:
+			entry.authType = authHeader
+		default:
+			if !hasUsername {
+				return nil, fmt.Errorf("credential file %s: entry %d (%s): username or username_file is required with a password", filename, i, entry.Prefix)
 			}
-			if entry.Password == "" && entry.PasswordFile == "" {
-				return nil, fmt.Errorf("credential file %s: entry %d (%s): password or password_file is required for basic auth", filename, i, entry.Prefix)
+			if !hasPassword {
+				return nil, fmt.Errorf("credential file %s: entry %d (%s): password or password_file is required with a username", filename, i, entry.Prefix)
 			}
-		case AuthBearer:
-			if entry.Token == "" && entry.TokenFile == "" {
-				return nil, fmt.Errorf("credential file %s: entry %d (%s): token or token_file is required for bearer auth", filename, i, entry.Prefix)
-			}
-		case AuthHeader:
-			if len(entry.Headers) == 0 && entry.HeadersFile == "" {
-				return nil, fmt.Errorf("credential file %s: entry %d (%s): headers or headers_file is required for header auth", filename, i, entry.Prefix)
-			}
+			entry.authType = authBasic
 		}
 	}
 
-	return &CredentialStore{entries: config.Credentials}, nil
+	return config.Credentials, nil
 }
 
 // Lookup finds the best matching credential entry for the given URL.
@@ -104,6 +157,9 @@ func NewCredentialStore(filename string) (*CredentialStore, error) {
 // starts with the prefix path at a path segment boundary. The longest
 // matching prefix wins, nil is returned if no entry matches.
 func (s *CredentialStore) Lookup(u *url.URL) *CredentialEntry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	var best *CredentialEntry
 	bestLen := -1
 
@@ -125,17 +181,9 @@ func (s *CredentialStore) Lookup(u *url.URL) *CredentialEntry {
 	return best
 }
 
-// hasEntries reports whether any credentials are configured.
-func (s *CredentialStore) hasEntries() bool {
-	if s == nil {
-		return false
-	}
-	return len(s.entries) > 0
-}
-
-// wrap returns base wrapped with authentication, or base itself if no credentials are configured.
+// wrap returns base wrapped with authentication, or base itself if no credential file is configured.
 func (s *CredentialStore) wrap(base http.RoundTripper) http.RoundTripper {
-	if !s.hasEntries() {
+	if s == nil {
 		return base
 	}
 	return &authTransport{base: base, store: s}
@@ -174,6 +222,10 @@ type authTransport struct {
 }
 
 func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if err := t.store.reload(); err != nil {
+		return nil, err
+	}
+
 	entry := t.store.Lookup(req.URL)
 	if entry == nil {
 		return t.base.RoundTrip(req)
@@ -181,8 +233,8 @@ func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 	reqCopy := req.Clone(req.Context())
 
-	switch entry.Type {
-	case AuthBasic:
+	switch entry.authType {
+	case authBasic:
 		username := entry.Username
 		if entry.UsernameFile != "" {
 			var err error
@@ -204,7 +256,7 @@ func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		creds := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
 		reqCopy.Header.Set("Authorization", "Basic "+creds)
 
-	case AuthBearer:
+	case authBearer:
 		token := entry.Token
 		if entry.TokenFile != "" {
 			var err error
@@ -216,7 +268,7 @@ func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 		reqCopy.Header.Set("Authorization", "Bearer "+token)
 
-	case AuthHeader:
+	case authHeader:
 		headers := entry.Headers
 		if entry.HeadersFile != "" {
 			data, err := os.ReadFile(entry.HeadersFile)

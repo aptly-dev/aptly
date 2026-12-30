@@ -426,38 +426,47 @@ func (context *AptlyContext) PackagePool() aptly.PackagePool {
 	if context.packagePool == nil {
 		storageConfig := context.config().PackagePoolStorage
 		if storageConfig.Azure != nil {
-			var err error
+			params, err := storageConfig.Azure.WithSecrets()
+			if err != nil {
+				Fatal(fmt.Errorf("azure package pool: %w", err))
+			}
 			context.packagePool, err = azure.NewPackagePool(
-				storageConfig.Azure.AccountName,
-				storageConfig.Azure.AccountKey,
-				storageConfig.Azure.Container,
-				storageConfig.Azure.Prefix,
-				storageConfig.Azure.Endpoint)
+				params.AccountName,
+				params.AccountKey,
+				params.Container,
+				params.Prefix,
+				params.Endpoint)
 			if err != nil {
 				Fatal(err)
 			}
 		} else if storageConfig.S3 != nil {
-			var err error
+			params, err := storageConfig.S3.WithSecrets()
+			if err != nil {
+				Fatal(fmt.Errorf("s3 package pool: %w", err))
+			}
 			context.packagePool, err = s3.NewPackagePool(
-				storageConfig.S3.AccessKeyID,
-				storageConfig.S3.SecretAccessKey,
-				storageConfig.S3.SessionToken,
-				storageConfig.S3.Bucket,
-				storageConfig.S3.Prefix,
-				storageConfig.S3.ACL,
-				storageConfig.S3.StorageClass,
-				storageConfig.S3.EncryptionMethod,
-				storageConfig.S3.Region,
-				storageConfig.S3.Endpoint,
-				storageConfig.S3.ForceVirtualHostedStyle,
-				storageConfig.S3.Debug)
+				params.AccessKeyID,
+				params.SecretAccessKey,
+				params.SessionToken,
+				params.Bucket,
+				params.Prefix,
+				params.ACL,
+				params.StorageClass,
+				params.EncryptionMethod,
+				params.Region,
+				params.Endpoint,
+				params.ForceVirtualHostedStyle,
+				params.Debug)
 			if err != nil {
 				Fatal(err)
 			}
 		} else if storageConfig.JFrog != nil {
-			var err error
+			params, err := storageConfig.JFrog.WithSecrets()
+			if err != nil {
+				Fatal(fmt.Errorf("jfrog package pool: %w", err))
+			}
 			context.packagePool, err = jfrog.NewPackagePool(
-				*storageConfig.JFrog, context.config().DownloadRetries, context.config().UploadRetries)
+				params, context.config().DownloadRetries, context.config().UploadRetries)
 			if err != nil {
 				Fatal(err)
 			}
@@ -498,6 +507,10 @@ func (context *AptlyContext) GetPublishedStorage(name string) (aptly.PublishedSt
 			if !ok {
 				return nil, fmt.Errorf("published S3 storage %v not configured", name[3:])
 			}
+			params, err := params.WithSecrets()
+			if err != nil {
+				return nil, fmt.Errorf("published S3 storage %v: %w", name[3:], err)
+			}
 
 			s3Storage, err := s3.NewPublishedStorage(
 				params.AccessKeyID, params.SecretAccessKey, params.SessionToken,
@@ -528,8 +541,11 @@ func (context *AptlyContext) GetPublishedStorage(name string) (aptly.PublishedSt
 			if !ok {
 				return nil, fmt.Errorf("published Swift storage %v not configured", name[6:])
 			}
+			params, err := params.WithSecrets()
+			if err != nil {
+				return nil, fmt.Errorf("published Swift storage %v: %w", name[6:], err)
+			}
 
-			var err error
 			publishedStorage, err = swift.NewPublishedStorage(params.UserName, params.Password,
 				params.AuthURL, params.Tenant, params.TenantID, params.Domain, params.DomainID, params.TenantDomain, params.TenantDomainID, params.Container, params.Prefix)
 			if err != nil {
@@ -540,8 +556,11 @@ func (context *AptlyContext) GetPublishedStorage(name string) (aptly.PublishedSt
 			if !ok {
 				return nil, fmt.Errorf("published Azure storage %v not configured", name[6:])
 			}
+			params, err := params.WithSecrets()
+			if err != nil {
+				return nil, fmt.Errorf("published Azure storage %v: %w", name[6:], err)
+			}
 
-			var err error
 			publishedStorage, err = azure.NewPublishedStorage(
 				params.AccountName, params.AccountKey, params.Container, params.Prefix, params.Endpoint)
 			if err != nil {
@@ -552,8 +571,11 @@ func (context *AptlyContext) GetPublishedStorage(name string) (aptly.PublishedSt
 			if !ok {
 				return nil, fmt.Errorf("published JFrog storage %v not configured", name[6:])
 			}
+			params, err := params.WithSecrets()
+			if err != nil {
+				return nil, fmt.Errorf("published JFrog storage %v: %w", name[6:], err)
+			}
 
-			var err error
 			publishedStorage, err = jfrog.NewPublishedStorage(
 				name[6:], params, context.config().UploadRetries)
 			if err != nil {

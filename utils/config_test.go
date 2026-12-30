@@ -676,6 +676,39 @@ func (s *ConfigSuite) TestPackagePoolStorageS3YAML(c *C) {
 	c.Check(*pool2.S3, DeepEquals, *pool.S3)
 }
 
+func (s *ConfigSuite) TestWithSecrets(c *C) {
+	dir := c.MkDir()
+	secretFile := filepath.Join(dir, "secret")
+	c.Assert(os.WriteFile(secretFile, []byte("s3cret\n"), 0600), IsNil)
+
+	var config ConfigStructure
+	configFile := filepath.Join(dir, "aptly.conf")
+	c.Assert(os.WriteFile(configFile, []byte(`
+s3_publish_endpoints:
+  test:
+    bucket: repo
+    access_key_id: key
+    secret_access_key_file: `+secretFile+`
+`), 0600), IsNil)
+	c.Assert(LoadConfig(configFile, &config), IsNil)
+
+	params, err := config.S3PublishRoots["test"].WithSecrets()
+	c.Assert(err, IsNil)
+	c.Check(params.AccessKeyID, Equals, "key")
+	c.Check(params.SecretAccessKey, Equals, "s3cret")
+	c.Check(config.S3PublishRoots["test"].SecretAccessKey, Equals, "")
+
+	jfrogParams, err := JFrogPublishRoot{AccessTokenFile: secretFile}.WithSecrets()
+	c.Assert(err, IsNil)
+	c.Check(jfrogParams.AccessToken, Equals, "s3cret")
+
+	_, err = AzureEndpoint{AccountKey: "key", AccountKeyFile: secretFile}.WithSecrets()
+	c.Check(err, ErrorMatches, "account_key and account_key_file are both set, use only one")
+
+	_, err = SwiftPublishRoot{PasswordFile: filepath.Join(dir, "missing")}.WithSecrets()
+	c.Check(err, ErrorMatches, "unable to read password_file: .*")
+}
+
 func (s *ConfigSuite) TestPackagePoolStorageMarshalNil(c *C) {
 	// an all-nil pool storage must not panic on the Local dereference
 	var pool PackagePoolStorage

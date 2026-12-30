@@ -99,6 +99,20 @@ type JFrogPoolStorage struct {
 	APIKey      string `json:"apiKey"                     yaml:"api_key"`
 	AccessToken string `json:"accessToken"                yaml:"access_token"`
 	Prefix      string `json:"prefix"                     yaml:"prefix"`
+
+	PasswordFile    string `json:"passwordFile,omitempty"     yaml:"password_file,omitempty"`
+	APIKeyFile      string `json:"apiKeyFile,omitempty"       yaml:"api_key_file,omitempty"`
+	AccessTokenFile string `json:"accessTokenFile,omitempty"  yaml:"access_token_file,omitempty"`
+}
+
+// WithSecrets returns a copy with the secrets read from the *_file fields
+func (root JFrogPoolStorage) WithSecrets() (JFrogPoolStorage, error) {
+	err := readSecrets(map[string]secretField{
+		"password":     {&root.Password, root.PasswordFile},
+		"api_key":      {&root.APIKey, root.APIKeyFile},
+		"access_token": {&root.AccessToken, root.AccessTokenFile},
+	})
+	return root, err
 }
 
 type PackagePoolStorage struct {
@@ -272,6 +286,20 @@ type JFrogPublishRoot struct {
 	PlusWorkaround bool   `json:"plusWorkaround"             yaml:"plus_workaround"`
 	ServerSideCopy bool   `json:"serverSideCopy"             yaml:"server_side_copy"`
 	Debug          bool   `json:"debug"                      yaml:"debug"`
+
+	PasswordFile    string `json:"passwordFile,omitempty"     yaml:"password_file,omitempty"`
+	APIKeyFile      string `json:"apiKeyFile,omitempty"       yaml:"api_key_file,omitempty"`
+	AccessTokenFile string `json:"accessTokenFile,omitempty"  yaml:"access_token_file,omitempty"`
+}
+
+// WithSecrets returns a copy with the secrets read from the *_file fields
+func (root JFrogPublishRoot) WithSecrets() (JFrogPublishRoot, error) {
+	err := readSecrets(map[string]secretField{
+		"password":     {&root.Password, root.PasswordFile},
+		"api_key":      {&root.APIKey, root.APIKeyFile},
+		"access_token": {&root.AccessToken, root.AccessTokenFile},
+	})
+	return root, err
 }
 
 type S3PublishRoot struct {
@@ -291,6 +319,20 @@ type S3PublishRoot struct {
 	ForceVirtualHostedStyle bool   `json:"forceVirtualHostedStyle"    yaml:"force_virtualhosted_style"`
 	PublishConcurrency      int    `json:"publishConcurrency,omitempty" yaml:"publish_concurrency,omitempty"`
 	Debug                   bool   `json:"debug"                      yaml:"debug"`
+
+	AccessKeyIDFile     string `json:"awsAccessKeyIDFile,omitempty"     yaml:"access_key_id_file,omitempty"`
+	SecretAccessKeyFile string `json:"awsSecretAccessKeyFile,omitempty" yaml:"secret_access_key_file,omitempty"`
+	SessionTokenFile    string `json:"awsSessionTokenFile,omitempty"    yaml:"session_token_file,omitempty"`
+}
+
+// WithSecrets returns a copy with the secrets read from the *_file fields
+func (root S3PublishRoot) WithSecrets() (S3PublishRoot, error) {
+	err := readSecrets(map[string]secretField{
+		"access_key_id":     {&root.AccessKeyID, root.AccessKeyIDFile},
+		"secret_access_key": {&root.SecretAccessKey, root.SecretAccessKeyFile},
+		"session_token":     {&root.SessionToken, root.SessionTokenFile},
+	})
+	return root, err
 }
 
 // GCSPublishRoot describes single GCS publishing entry point
@@ -321,6 +363,16 @@ type SwiftPublishRoot struct {
 	TenantDomain   string `json:"tenantdomain"    yaml:"tenant_domain"`
 	TenantDomainID string `json:"tenantdomainid"  yaml:"tenant_domain_id"`
 	AuthURL        string `json:"authurl"         yaml:"auth_url"`
+
+	PasswordFile string `json:"passwordFile,omitempty"  yaml:"password_file,omitempty"`
+}
+
+// WithSecrets returns a copy with the secrets read from the *_file fields
+func (root SwiftPublishRoot) WithSecrets() (SwiftPublishRoot, error) {
+	err := readSecrets(map[string]secretField{
+		"password": {&root.Password, root.PasswordFile},
+	})
+	return root, err
 }
 
 // AzureEndpoint describes single Azure publishing entry point
@@ -330,6 +382,41 @@ type AzureEndpoint struct {
 	AccountName string `json:"accountName"  yaml:"account_name"`
 	AccountKey  string `json:"accountKey"   yaml:"account_key"`
 	Endpoint    string `json:"endpoint"     yaml:"endpoint"`
+
+	AccountKeyFile string `json:"accountKeyFile,omitempty"  yaml:"account_key_file,omitempty"`
+}
+
+// WithSecrets returns a copy with the secrets read from the *_file fields
+func (root AzureEndpoint) WithSecrets() (AzureEndpoint, error) {
+	err := readSecrets(map[string]secretField{
+		"account_key": {&root.AccountKey, root.AccountKeyFile},
+	})
+	return root, err
+}
+
+// secretField is a config value and the file it can be read from instead
+type secretField struct {
+	value *string
+	file  string
+}
+
+// readSecrets sets each value from its file, if a file is given.
+// The file content is trimmed, so a trailing newline is not part of the secret.
+func readSecrets(fields map[string]secretField) error {
+	for name, field := range fields {
+		if field.file == "" {
+			continue
+		}
+		if *field.value != "" {
+			return fmt.Errorf("%s and %s_file are both set, use only one", name, name)
+		}
+		data, err := os.ReadFile(field.file)
+		if err != nil {
+			return fmt.Errorf("unable to read %s_file: %w", name, err)
+		}
+		*field.value = strings.TrimSpace(string(data))
+	}
+	return nil
 }
 
 // Config is configuration for aptly, shared by all modules
