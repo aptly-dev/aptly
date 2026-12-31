@@ -121,3 +121,27 @@ class ShowSnapshot9Test(BaseTest):
 
     def outputMatchPrepare(_, s):
         return re.sub(r'[ ]*"CreatedAt": "[^"]+",?\n', '', s)
+
+
+class ShowSnapshot10Test(BaseTest):
+    """
+    show snapshot: -size
+    """
+    fixtureDB = True
+    fixtureCmds = ["aptly snapshot create snap1 from mirror wheezy-non-free"]
+    runCmd = "aptly snapshot show -size snap1"
+
+    def outputMatchPrepare(_, s):
+        return re.sub(r"Created At: [0-9:A-Za-z -]+\n", "", s)
+
+
+class ShowSnapshot11Test(BaseTest):
+    """
+    show snapshot json: -size
+    """
+    fixtureDB = True
+    fixtureCmds = ["aptly snapshot create snap1 from mirror wheezy-non-free"]
+    runCmd = "aptly snapshot show -json -size snap1"
+
+    def outputMatchPrepare(_, s):
+        return re.sub(r'[ ]*"CreatedAt": "[^"]+",?\n', '', s)

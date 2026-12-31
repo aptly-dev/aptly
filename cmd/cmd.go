@@ -10,6 +10,7 @@ import (
 
 	"github.com/aptly-dev/aptly/aptly"
 	"github.com/aptly-dev/aptly/deb"
+	"github.com/aptly-dev/aptly/utils"
 	"github.com/smira/commander"
 	"github.com/smira/flag"
 )
@@ -35,6 +36,26 @@ func ListPackagesRefList(reflist deb.AnyRefList, collectionFactory *deb.Collecti
 
 	return PrintPackageList(list, "", "  ")
 
+}
+
+// sizeFlag returns the total size of the package files of reflist if the -size flag is set, otherwise nil
+func sizeFlag(reflist deb.AnyRefList, collectionFactory *deb.CollectionFactory) (*deb.PackagesSize, error) {
+	if !context.Flags().Lookup("size").Value.Get().(bool) {
+		return nil, nil
+	}
+
+	size, err := deb.CalculatePackagesSize(reflist, collectionFactory.PackageCollection())
+	if err != nil {
+		return nil, fmt.Errorf("unable to calculate package size: %s", err)
+	}
+	return &size, nil
+}
+
+// printPackagesSize prints the package size line of the show commands
+func printPackagesSize(size *deb.PackagesSize) {
+	if size != nil {
+		fmt.Printf("Size: %d files, %s\n", size.Files, utils.HumanBytes(size.Size))
+	}
 }
 
 // PrintPackageList shows package list with specified format or default representation

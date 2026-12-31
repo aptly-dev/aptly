@@ -50,6 +50,12 @@ func aptlyRepoShowTxt(_ *commander.Command, args []string) error {
 	}
 	fmt.Printf("Number of packages: %d\n", repo.NumPackages())
 
+	size, err := sizeFlag(repo.RefList(), collectionFactory)
+	if err != nil {
+		return err
+	}
+	printPackagesSize(size)
+
 	withPackages := context.Flags().Lookup("with-packages").Value.Get().(bool)
 	if withPackages {
 		_ = ListPackagesRefList(repo.RefList(), collectionFactory)
@@ -74,6 +80,11 @@ func aptlyRepoShowJSON(_ *commander.Command, args []string) error {
 		return fmt.Errorf("unable to show: %s", err)
 	}
 
+	size, err := sizeFlag(repo.RefList(), collectionFactory)
+	if err != nil {
+		return err
+	}
+
 	// include packages if requested
 	packageList := []string{}
 	withPackages := context.Flags().Lookup("with-packages").Value.Get().(bool)
@@ -92,7 +103,8 @@ func aptlyRepoShowJSON(_ *commander.Command, args []string) error {
 	if output, err = json.MarshalIndent(struct {
 		*deb.LocalRepo
 		Packages []string
-	}{repo, packageList}, "", "  "); err == nil {
+		Size     *deb.PackagesSize `json:",omitempty"`
+	}{repo, packageList, size}, "", "  "); err == nil {
 		fmt.Println(string(output))
 	}
 
@@ -115,6 +127,7 @@ ex:
 
 	cmd.Flag.Bool("json", false, "display record in JSON format")
 	cmd.Flag.Bool("with-packages", false, "show list of packages")
+	cmd.Flag.Bool("size", false, "show total size of the package files")
 
 	return cmd
 }

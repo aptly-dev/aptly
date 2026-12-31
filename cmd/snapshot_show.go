@@ -44,6 +44,13 @@ func aptlySnapshotShowTxt(_ *commander.Command, args []string) error {
 	fmt.Printf("Created At: %s\n", snapshot.CreatedAt.Format("2006-01-02 15:04:05 MST"))
 	fmt.Printf("Description: %s\n", snapshot.Description)
 	fmt.Printf("Number of packages: %d\n", snapshot.NumPackages())
+
+	size, err := sizeFlag(snapshot.RefList(), collectionFactory)
+	if err != nil {
+		return err
+	}
+	printPackagesSize(size)
+
 	if len(snapshot.SourceIDs) > 0 {
 		fmt.Printf("Sources:\n")
 		for _, sourceID := range snapshot.SourceIDs {
@@ -129,6 +136,11 @@ func aptlySnapshotShowJSON(_ *commander.Command, args []string) error {
 		}
 	}
 
+	size, err := sizeFlag(snapshot.RefList(), collectionFactory)
+	if err != nil {
+		return err
+	}
+
 	// include packages if requested
 	withPackages := context.Flags().Lookup("with-packages").Value.Get().(bool)
 	if withPackages {
@@ -148,7 +160,10 @@ func aptlySnapshotShowJSON(_ *commander.Command, args []string) error {
 	}
 
 	var output []byte
-	if output, err = json.MarshalIndent(snapshot, "", "  "); err == nil {
+	if output, err = json.MarshalIndent(struct {
+		*deb.Snapshot
+		Size *deb.PackagesSize `json:",omitempty"`
+	}{snapshot, size}, "", "  "); err == nil {
 		fmt.Println(string(output))
 	}
 
@@ -172,6 +187,7 @@ Example:
 
 	cmd.Flag.Bool("json", false, "display record in JSON format")
 	cmd.Flag.Bool("with-packages", false, "show list of packages")
+	cmd.Flag.Bool("size", false, "show total size of the package files")
 
 	return cmd
 }
