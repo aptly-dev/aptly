@@ -500,6 +500,9 @@ func (s *PackageSuite) TestValidate(c *C) {
 
 	installer.UpdateFiles(PackageFiles{{Filename: "../../netboot.tar.gz"}})
 	c.Check(installer.Validate(), ErrorMatches, "file name .* is not a valid relative path")
+
+	installer.UpdateFiles(PackageFiles{{Filename: "./netboot/../../binary-i386/Packages"}})
+	c.Check(installer.Validate(), ErrorMatches, "file name .* is not a valid relative path")
 }
 
 func (s *PackageSuite) TestLinkFromPool(c *C) {

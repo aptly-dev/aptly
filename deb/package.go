@@ -4,6 +4,7 @@ import (
 	gocontext "context"
 	"encoding/json"
 	"fmt"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -748,6 +749,26 @@ func isSafeRelativePath(s string) bool {
 	return filepath.IsLocal(s) && !strings.Contains(s, "\\")
 }
 
+// isSafeInstallerPath checks that an installer file name is a relative path without ".." elements,
+// so it stays in the installer images directory ("./" as written in SHA256SUMS is allowed)
+func isSafeInstallerPath(p string) bool {
+	if !isSafeRelativePath(p) {
+		return false
+	}
+	for _, part := range strings.Split(p, "/") {
+		if part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// isSafeAppStreamPath checks that an AppStream (DEP-11) file name is a clean relative path
+// below <component>/dep11/: a clean local path has no "." or ".." elements
+func isSafeAppStreamPath(component, p string) bool {
+	return isSafeRelativePath(p) && path.Clean(p) == p && strings.HasPrefix(p, component+"/dep11/")
+}
+
 // isHexChecksum checks that a checksum from package metadata is either empty or
 // a hex string of the expected length
 func isHexChecksum(s string, length int) bool {
@@ -774,7 +795,7 @@ func (p *Package) Validate() error {
 
 	for _, f := range p.Files() {
 		if p.IsInstaller {
-			if !isSafeRelativePath(f.Filename) {
+			if !isSafeInstallerPath(f.Filename) {
 				return fmt.Errorf("file name %q is not a valid relative path", f.Filename)
 			}
 		} else if !isSafePathComponent(f.Filename) {
