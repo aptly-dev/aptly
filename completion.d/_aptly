@@ -195,6 +195,7 @@ local keyring="*-keyring=[gpg keyring to use when verifying Release file (could 
                     show)
                         _arguments \
                             "-with-packages=[show detailed list of packages and versions stored in the mirror]:$bool" \
+                            "-size=[show total size of the package files]:$bool" \
                             "(-)2:mirror name:$mirrors"
                         ;;
                     drop)
@@ -309,6 +310,7 @@ local keyring="*-keyring=[gpg keyring to use when verifying Release file (could 
                         _arguments \
                             "-json=[display record in JSON format]:$bool" \
                             "-with-packages=[show list of packages]:$bool" \
+                            "-size=[show total size of the package files]:$bool" \
                             "(-)2:repo name:$repos"
                         ;;
                     rename)
@@ -375,6 +377,7 @@ local keyring="*-keyring=[gpg keyring to use when verifying Release file (could 
                     show)
                         _arguments \
                             "-with-packages=[show list of packages]:$bool" \
+                            "-size=[show total size of the package files]:$bool" \
                             "(-)2:snapshot name:$snapshots"
                         ;;
                     verify)

@@ -81,6 +81,12 @@ func aptlyMirrorShowTxt(_ *commander.Command, args []string) error {
 		fmt.Printf("Number of packages: %d\n", repo.NumPackages())
 	}
 
+	size, err := sizeFlag(repo.RefList(), collectionFactory)
+	if err != nil {
+		return err
+	}
+	printPackagesSize(size)
+
 	fmt.Printf("\nInformation from release file:\n")
 	for _, k := range utils.StrMapSortedKeys(repo.Meta) {
 		fmt.Printf("%s: %s\n", k, repo.Meta[k])
@@ -114,6 +120,11 @@ func aptlyMirrorShowJSON(_ *commander.Command, args []string) error {
 		return fmt.Errorf("unable to show: %s", err)
 	}
 
+	size, err := sizeFlag(repo.RefList(), collectionFactory)
+	if err != nil {
+		return err
+	}
+
 	// include packages if requested
 	withPackages := context.Flags().Lookup("with-packages").Value.Get().(bool)
 	if withPackages {
@@ -133,7 +144,10 @@ func aptlyMirrorShowJSON(_ *commander.Command, args []string) error {
 	}
 
 	var output []byte
-	if output, err = json.MarshalIndent(repo, "", "  "); err == nil {
+	if output, err = json.MarshalIndent(struct {
+		*deb.RemoteRepo
+		Size *deb.PackagesSize `json:",omitempty"`
+	}{repo, size}, "", "  "); err == nil {
 		fmt.Println(string(output))
 	}
 
@@ -157,6 +171,7 @@ Example:
 
 	cmd.Flag.Bool("json", false, "display record in JSON format")
 	cmd.Flag.Bool("with-packages", false, "show detailed list of packages and versions stored in the mirror")
+	cmd.Flag.Bool("size", false, "show total size of the package files")
 
 	return cmd
 }

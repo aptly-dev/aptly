@@ -1,0 +1,12 @@
+{
+  "Name": "repo2",
+  "Comment": "Cool",
+  "DefaultDistribution": "wheezy",
+  "DefaultComponent": "contrib",
+  "Packages": [],
+  "Size": {
+    "Packages": 4,
+    "Files": 6,
+    "Size": 41360
+  }
+}

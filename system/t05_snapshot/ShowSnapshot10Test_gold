@@ -1,0 +1,6 @@
+Name: snap1
+Description: Snapshot from mirror [wheezy-non-free]: http://mirror.yandex.ru/debian/ wheezy
+Number of packages: 661
+Size: 661 files, 3.68 GiB
+Sources:
+  wheezy-non-free [repo]

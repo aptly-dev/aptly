@@ -84,3 +84,22 @@ class ShowMirror8Test(BaseTest):
         s = re.sub('"Date": .*', '"Date": "anytime",', s)
         s = re.sub('"Valid-Until": .*', '"Valid-Until": "anytime",', s)
         return s
+
+
+class ShowMirror9Test(BaseTest):
+    """
+    show mirror: -size
+    """
+    fixtureDB = True
+    runCmd = "aptly mirror show -size wheezy-contrib"
+
+    def outputMatchPrepare(self, s):
+        return re.sub(r"Last update: [0-9:+A-Za-z -]+\n", "", s)
+
+
+class ShowMirror10Test(BaseTest):
+    """
+    show mirror: json -size
+    """
+    fixtureDB = True
+    runCmd = "aptly mirror show -json -size wheezy-contrib"

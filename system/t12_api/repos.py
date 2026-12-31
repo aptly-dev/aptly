@@ -492,3 +492,36 @@ class ReposAPITestCreateEdit(APITest):
 
         resp = self.delete("/api/repos/" + repo_name + '@renamed')
         self.check_equal(resp.status_code, 200)
+
+
+class ReposAPITestSize(APITest):
+    """
+    GET /api/repos/:name/size
+    """
+    def check(self):
+        repo_name = self.random_name()
+
+        self.check_equal(self.post("/api/repos", json={"Name": repo_name}).status_code, 201)
+        self.check_equal(self.get("/api/repos/" + repo_name + "/size").json(),
+                         {"Packages": 0, "Files": 0, "Size": 0})
+
+        d = self.random_name()
+        self.check_equal(
+            self.upload("/api/files/" + d,
+                        "libboost-program-options-dev_1.49.0.1_i386.deb", "pyspi_0.6.1-1.3.dsc",
+                        "pyspi_0.6.1-1.3.diff.gz", "pyspi_0.6.1.orig.tar.gz").status_code, 200)
+        self.check_task(self.post_task("/api/repos/" + repo_name + "/file/" + d))
+
+        # one binary package and one source package with three files
+        resp = self.get("/api/repos/" + repo_name + "/size")
+        self.check_equal(resp.status_code, 200)
+        self.check_equal(resp.json(), {"Packages": 2, "Files": 4, "Size": 2738 + 1782 + 3456 + 29063})
+
+        # the same packages in a snapshot
+        snapshot_name = self.random_name()
+        self.check_task(self.post_task("/api/repos/" + repo_name + "/snapshots", json={"Name": snapshot_name}))
+        self.check_equal(self.get("/api/snapshots/" + snapshot_name + "/size").json(),
+                         {"Packages": 2, "Files": 4, "Size": 2738 + 1782 + 3456 + 29063})
+
+        self.check_equal(self.get("/api/repos/" + self.random_name() + "/size").status_code, 404)
+        self.check_equal(self.get("/api/snapshots/" + self.random_name() + "/size").status_code, 404)

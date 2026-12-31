@@ -1,0 +1,6 @@
+Name: repo2
+Comment: Cool
+Default Distribution: wheezy
+Default Component: contrib
+Number of packages: 4
+Size: 6 files, 40.39 KiB

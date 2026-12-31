@@ -167,6 +167,7 @@ func Router(c *ctx.AptlyContext) http.Handler {
 		api.DELETE("/repos/:name", apiReposDrop)
 
 		api.GET("/repos/:name/packages", apiReposPackagesShow)
+		api.GET("/repos/:name/size", apiReposSize)
 		api.POST("/repos/:name/packages", apiReposPackagesAdd)
 		api.DELETE("/repos/:name/packages", apiReposPackagesDelete)
 
@@ -188,6 +189,7 @@ func Router(c *ctx.AptlyContext) http.Handler {
 		api.GET("/mirrors", apiMirrorsList)
 		api.GET("/mirrors/:name", apiMirrorsShow)
 		api.GET("/mirrors/:name/packages", apiMirrorsPackages)
+		api.GET("/mirrors/:name/size", apiMirrorsSize)
 		api.POST("/mirrors", apiMirrorsCreate)
 		api.POST("/mirrors/:name", apiMirrorsEdit)
 		api.PUT("/mirrors/:name", apiMirrorsUpdate)
@@ -237,6 +239,7 @@ func Router(c *ctx.AptlyContext) http.Handler {
 		api.PUT("/snapshots/:name", apiSnapshotsUpdate)
 		api.GET("/snapshots/:name", apiSnapshotsShow)
 		api.GET("/snapshots/:name/packages", apiSnapshotsSearchPackages)
+		api.GET("/snapshots/:name/size", apiSnapshotsSize)
 		api.DELETE("/snapshots/:name", apiSnapshotsDrop)
 		api.GET("/snapshots/:name/diff/:withSnapshot", apiSnapshotsDiff)
 		api.POST("/snapshots/:name/merge", apiSnapshotsMerge)
