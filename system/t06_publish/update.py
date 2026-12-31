@@ -669,3 +669,29 @@ class PublishUpdate21Test(BaseTest):
 
         # verify contents except of sums
         self.check_file_contents('public/dists/maverick/Release', 'release', match_prepare=strip_processor)
+
+
+class PublishUpdate22Test(BaseTest):
+    """
+    publish update: component nested in another component
+    """
+    fixtureCmds = [
+        "aptly repo create repo1",
+        "aptly repo create repo2",
+        "aptly repo add repo1 ${files}/libboost-program-options-dev_1.49.0.1_i386.deb ${files}/pyspi_0.6.1-1.3.dsc",
+        "aptly repo add repo2 ${files}/libboost-program-options-dev_1.62.0.1_i386.deb",
+        "aptly publish repo -skip-signing -architectures=i386,source -distribution=maverick -component=main,main/debug repo1 repo2",
+        "aptly repo remove repo1 pyspi"
+    ]
+    runCmd = "aptly publish update -skip-signing maverick"
+    gold_processor = BaseTest.expand_environ
+
+    def check(self):
+        super(PublishUpdate22Test, self).check()
+
+        self.check_exists('public/dists/maverick/main/binary-i386/Packages')
+        self.check_exists('public/dists/maverick/main/debug/binary-i386/Packages')
+
+        self.check_not_exists('public/pool/main/p/pyspi/pyspi_0.6.1-1.3.dsc')
+        self.check_exists('public/pool/main/b/boost-defaults/libboost-program-options-dev_1.49.0.1_i386.deb')
+        self.check_exists('public/pool/main/debug/b/boost-defaults/libboost-program-options-dev_1.62.0.1_i386.deb')

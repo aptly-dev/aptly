@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1976,19 +1977,23 @@ func (collection *PublishedRepoCollection) cleanupPrefixComponentFiles(published
 			progress.Printf("Removing component '%s'...\n", component)
 		}
 
-		err = publishedStorage.RemoveDirs(filepath.Join(rootPath, component), progress)
+		nested := nestedComponents(component, publishedComponents)
+
+		err = removeComponentDir(publishedStorage, filepath.Join(rootPath, component), nested, progress)
 		if err != nil {
 			return err
 		}
 
 		// Ensure that component does not exist in multi distribution pool
-		err = publishedStorage.RemoveDirs(filepath.Join(prefix, "pool", distribution, component), nil)
+		err = removeComponentDir(publishedStorage, filepath.Join(prefix, "pool", distribution, component), nested, nil)
 		if err != nil {
 			return err
 		}
 	}
 
 	referencedFiles := map[string][]string{}
+	// Components which have their packages under rootPath
+	poolComponents := publishedComponents
 
 	if published.MultiDist {
 		rootPath = filepath.Join(prefix, "pool", distribution)
@@ -2030,11 +2035,17 @@ func (collection *PublishedRepoCollection) cleanupPrefixComponentFiles(published
 			}
 		}
 
+		poolComponents = make([]string, 0, len(referencedComponents))
+		for component := range referencedComponents {
+			poolComponents = append(poolComponents, component)
+		}
+
 		// Remove orphaned component pool directories in the prefix.
 		for _, component := range removedComponents {
 			_, exists := referencedComponents[component]
 			if !exists {
-				err := publishedStorage.RemoveDirs(filepath.Join(rootPath, component), progress)
+				err := removeComponentDir(publishedStorage, filepath.Join(rootPath, component),
+					nestedComponents(component, poolComponents), progress)
 				if err != nil {
 					return err
 				}
@@ -2054,33 +2065,70 @@ func (collection *PublishedRepoCollection) cleanupPrefixComponentFiles(published
 		}
 		sort.Strings(referencedFiles[component])
 
-		path := filepath.Join(rootPath, component)
-		existingFiles, err := publishedStorage.Filelist(path)
+		err = removeUnreferencedFiles(publishedStorage, filepath.Join(rootPath, component), referencedFiles[component],
+			nestedComponents(component, poolComponents))
 		if err != nil {
 			return err
-		}
-
-		sort.Strings(existingFiles)
-
-		orphanedFiles := utils.StrSlicesSubstract(existingFiles, referencedFiles[component])
-		for i := range orphanedFiles {
-			orphanedFiles[i] = filepath.Join(path, orphanedFiles[i])
-		}
-
-		if bulkRemover, ok := publishedStorage.(aptly.PublishedStorageBulkRemover); ok {
-			if err = bulkRemover.RemoveFiles(orphanedFiles); err != nil {
-				return err
-			}
-		} else {
-			for _, file := range orphanedFiles {
-				if err = publishedStorage.Remove(file); err != nil {
-					return err
-				}
-			}
 		}
 	}
 
 	return err
+}
+
+// nestedComponents returns those of components which are published inside the directory of component,
+// relative to it, e.g. "debug" for component "main" and components "main", "main/debug"
+func nestedComponents(component string, components []string) []string {
+	var nested []string
+	for _, other := range components {
+		if name, ok := strings.CutPrefix(other, component+"/"); ok {
+			nested = append(nested, name)
+		}
+	}
+
+	return nested
+}
+
+// removeComponentDir removes component directory at path, except for the nested components
+func removeComponentDir(publishedStorage aptly.PublishedStorage, path string, nested []string, progress aptly.Progress) error {
+	if len(nested) == 0 {
+		return publishedStorage.RemoveDirs(path, progress)
+	}
+
+	return removeUnreferencedFiles(publishedStorage, path, nil, nested)
+}
+
+// removeUnreferencedFiles removes files under path which are neither in the sorted list referencedFiles
+// nor belong to one of the nested components
+func removeUnreferencedFiles(publishedStorage aptly.PublishedStorage, path string, referencedFiles, nested []string) error {
+	existingFiles, err := publishedStorage.Filelist(path)
+	if err != nil {
+		return err
+	}
+
+	existingFiles = slices.DeleteFunc(existingFiles, func(file string) bool {
+		return slices.ContainsFunc(nested, func(name string) bool {
+			return strings.HasPrefix(file, name+"/")
+		})
+	})
+
+	sort.Strings(existingFiles)
+
+	orphanedFiles := utils.StrSlicesSubstract(existingFiles, referencedFiles)
+	for i := range orphanedFiles {
+		orphanedFiles[i] = filepath.Join(path, orphanedFiles[i])
+	}
+
+	if bulkRemover, ok := publishedStorage.(aptly.PublishedStorageBulkRemover); ok {
+		return bulkRemover.RemoveFiles(orphanedFiles)
+	}
+
+	for _, file := range orphanedFiles {
+		if err = publishedStorage.Remove(file); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // Remove removes published repository, cleaning up directories, files
@@ -2133,6 +2181,14 @@ func (collection *PublishedRepoCollection) Remove(publishedStorageProvider aptly
 			rComponents := r.Components()
 			for _, component := range rComponents {
 				if utils.StrSliceHasItem(removePoolComponents, component) {
+					removePoolComponents = utils.StrSlicesSubstract(removePoolComponents, []string{component})
+					cleanComponents = append(cleanComponents, component)
+				}
+			}
+
+			// The pool of a component can't be removed as a whole if it contains other published components
+			for _, component := range removePoolComponents {
+				if len(nestedComponents(component, rComponents)) > 0 {
 					removePoolComponents = utils.StrSlicesSubstract(removePoolComponents, []string{component})
 					cleanComponents = append(cleanComponents, component)
 				}
