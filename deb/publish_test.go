@@ -743,6 +743,14 @@ func (s *PublishedRepoSuite) TestPublishAppStream(c *C) {
 
 	err = s.repo.Publish(s.packagePool, s.provider, s.factory, &NullSigner{}, nil, false, "")
 	c.Assert(err, ErrorMatches, "unable to open AppStream file from pool.*")
+
+	// file name stored in a snapshot outside of dep11
+	s.snapshot.AppStreamFiles = map[string]string{
+		"main/dep11/../binary-i386/Packages": poolPath1,
+	}
+
+	err = s.repo.Publish(s.packagePool, s.provider, s.factory, &NullSigner{}, nil, false, "")
+	c.Assert(err, ErrorMatches, "AppStream file name .* is not a valid relative path")
 }
 
 func (s *PublishedRepoSuite) importAppStreamFile(c *C, name string, content []byte) string {
@@ -960,7 +968,7 @@ func (s *PublishedRepoSuite) TestPublishSkelFilesWriteError(c *C) {
 func (s *PublishedRepoSuite) TestPublishAppStreamIndexError(c *C) {
 	// flattened temporary file name for the index exceeds NAME_MAX
 	s.snapshot.AppStreamFiles = map[string]string{
-		"main/" + strings.Repeat("a", 200) + "/" + strings.Repeat("b", 200): s.importAppStreamFile(c, "Components-amd64.yml.gz", []byte("DEP-11 content\n")),
+		"main/dep11/" + strings.Repeat("a", 200) + "/" + strings.Repeat("b", 200): s.importAppStreamFile(c, "Components-amd64.yml.gz", []byte("DEP-11 content\n")),
 	}
 
 	err := s.repo.Publish(s.packagePool, s.provider, s.factory, &NullSigner{}, nil, false, "")

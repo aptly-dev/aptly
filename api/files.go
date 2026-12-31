@@ -17,7 +17,19 @@ import (
 // In production it calls (*os.File).Sync().
 var syncFile = func(f *os.File) error { return f.Sync() }
 
+// verifyPath checks that path is relative and stays inside the directory it is joined to
 func verifyPath(path string) bool {
+	if filepath.IsAbs(path) || strings.HasPrefix(path, "/") || strings.Contains(path, "\\") {
+		return false
+	}
+
+	// check the path as given: filepath.Join resolves ".." of the original path, not of the cleaned one
+	for _, part := range strings.Split(path, "/") {
+		if part == ".." {
+			return false
+		}
+	}
+
 	path = filepath.Clean(path)
 	for _, part := range strings.Split(path, string(filepath.Separator)) {
 		if part == ".." || part == "." {
@@ -26,7 +38,11 @@ func verifyPath(path string) bool {
 	}
 
 	return true
+}
 
+// verifyFileName checks that name is a single path element
+func verifyFileName(name string) bool {
+	return verifyPath(name) && !strings.Contains(name, "/")
 }
 
 func verifyDir(c *gin.Context) bool {
@@ -210,7 +226,7 @@ func apiFilesUploadOne(c *gin.Context) {
 	}
 
 	fileName := c.Params.ByName("file")
-	if !verifyPath(fileName) {
+	if !verifyFileName(fileName) {
 		AbortWithJSONError(c, 400, fmt.Errorf("wrong file"))
 		return
 	}

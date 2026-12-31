@@ -301,6 +301,10 @@ func (repo *RemoteRepo) DownloadAppStreamFiles(progress aptly.Progress, d aptly.
 		}
 
 		for _, relativePath := range paths {
+			if !isSafeAppStreamPath(component, relativePath) {
+				return fmt.Errorf("AppStream file name %q in release file is not a valid relative path", relativePath)
+			}
+
 			info, ok := repo.ReleaseFiles[relativePath]
 			if !ok {
 				continue

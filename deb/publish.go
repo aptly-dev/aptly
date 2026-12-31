@@ -1066,6 +1066,11 @@ func (p *PublishedRepo) Publish(packagePool aptly.PackagePool, publishedStorageP
 						}
 
 					} else {
+						for _, file := range pkg.Files() {
+							if !isSafeInstallerPath(file.Filename) {
+								return result, fmt.Errorf("installer file name %q is not a valid relative path", file.Filename)
+							}
+						}
 						if p.Distribution == aptly.DistributionFocal {
 							relPath = filepath.Join("dists", p.Distribution, component, fmt.Sprintf("%s-%s", pkg.Name, arch), "current", "legacy-images")
 						} else {
@@ -1378,6 +1383,9 @@ func (p *PublishedRepo) Publish(packagePool aptly.PackagePool, publishedStorageP
 		for relPath, poolPath := range item.snapshot.AppStreamFiles {
 			if !strings.HasPrefix(relPath, prefix) {
 				continue
+			}
+			if !isSafeAppStreamPath(component, relPath) {
+				return fmt.Errorf("AppStream file name %q is not a valid relative path", relPath)
 			}
 			withinComponent := strings.TrimPrefix(relPath, prefix)
 

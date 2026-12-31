@@ -210,6 +210,26 @@ func (s *FilesUploadDiskFullSuite) TestVerifyPath(c *C) {
 	c.Check(verifyPath("./x"), Equals, true)
 	c.Check(verifyPath(".."), Equals, false)
 	c.Check(verifyPath("."), Equals, false)
+	c.Check(verifyPath("/../../x"), Equals, false)
+	c.Check(verifyPath("/x"), Equals, false)
+	c.Check(verifyPath("a/../../x"), Equals, false)
+	c.Check(verifyPath("a\\..\\x"), Equals, false)
+
+	c.Check(verifyFileName("x.deb"), Equals, true)
+	c.Check(verifyFileName("a/x.deb"), Equals, false)
+}
+
+func (s *FilesUploadDiskFullSuite) TestUploadOneRejectsPathOutsideDir(c *C) {
+	uploadRoot := s.aptlyContext.UploadPath()
+
+	req, err := http.NewRequest("PUT", "/api/files/upload/%2f..%2f..%2fescaped", strings.NewReader("hello"))
+	c.Assert(err, IsNil)
+	w := httptest.NewRecorder()
+	s.router.ServeHTTP(w, req)
+
+	c.Check(w.Code, Equals, 400)
+	_, err = os.Stat(filepath.Join(uploadRoot, "..", "escaped"))
+	c.Check(os.IsNotExist(err), Equals, true)
 }
 
 func (s *FilesUploadDiskFullSuite) TestListDirsEmptyWhenUploadMissing(c *C) {

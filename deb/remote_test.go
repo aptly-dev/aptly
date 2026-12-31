@@ -180,6 +180,18 @@ func (s *RemoteRepoSuite) TestAppStreamPaths(c *C) {
 	c.Check(s.repo.AppStreamPaths("main"), DeepEquals, []string(nil))
 }
 
+func (s *RemoteRepoSuite) TestIsSafeAppStreamPath(c *C) {
+	c.Check(isSafeAppStreamPath("main", "main/dep11/Components-amd64.yml.gz"), Equals, true)
+	c.Check(isSafeAppStreamPath("main", "main/dep11/icons-48x48.tar.gz"), Equals, true)
+	c.Check(isSafeAppStreamPath("updates/main", "updates/main/dep11/Components-amd64.yml.gz"), Equals, true)
+
+	c.Check(isSafeAppStreamPath("main", "main/dep11/../../../x"), Equals, false)
+	c.Check(isSafeAppStreamPath("main", "main/dep11/../binary-amd64/Packages"), Equals, false)
+	c.Check(isSafeAppStreamPath("main", "main/dep11/./x"), Equals, false)
+	c.Check(isSafeAppStreamPath("main", "main/dep11/a\\..\\x"), Equals, false)
+	c.Check(isSafeAppStreamPath("main", "contrib/dep11/x"), Equals, false)
+}
+
 func (s *RemoteRepoSuite) TestNumPackages(c *C) {
 	c.Check(s.repo.NumPackages(), Equals, 0)
 	s.repo.packageRefs = s.reflist
@@ -967,6 +979,14 @@ func (s *RemoteRepoSuite) TestDownloadAppStreamFiles(c *C) {
 	c.Check(s.repo.AppStreamFiles, HasLen, 2)
 	c.Check(s.repo.AppStreamFiles["main/dep11/Components-amd64.yml.gz"], Not(Equals), "")
 	c.Check(s.repo.AppStreamFiles["main/dep11/icons-48x48.tar.gz"], Not(Equals), "")
+
+	// file name outside of dep11 refused
+	s.repo.ReleaseFiles = map[string]utils.ChecksumInfo{
+		"main/dep11/../binary-amd64/Packages": {Size: 16},
+	}
+
+	err = s.repo.DownloadAppStreamFiles(s.progress, http.NewFakeDownloader(), s.packagePool, s.cs, false)
+	c.Assert(err, ErrorMatches, "AppStream file name .* is not a valid relative path")
 
 	// 404 skipped
 	s.repo.ReleaseFiles = map[string]utils.ChecksumInfo{
