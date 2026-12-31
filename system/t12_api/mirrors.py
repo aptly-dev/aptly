@@ -3,7 +3,7 @@ from api_lib import APITest
 
 class MirrorsAPITestCreateShow(APITest):
     """
-    POST /api/mirrors, GET /api/mirrors/:name/packages
+    POST /api/mirrors, GET /api/mirrors/:name/packages, GET /api/mirrors/:name/size
     """
 
     def check(self):
@@ -34,6 +34,13 @@ class MirrorsAPITestCreateShow(APITest):
 
         resp = self.get("/api/mirrors/" + mirror_desc["Name"] + "/packages")
         self.check_equal(resp.status_code, 404)
+
+        # not downloaded yet: no packages
+        resp = self.get("/api/mirrors/" + mirror_name + "/size")
+        self.check_equal(resp.status_code, 200)
+        self.check_equal(resp.json(), {"Packages": 0, "Files": 0, "Size": 0})
+
+        self.check_equal(self.get("/api/mirrors/" + self.random_name() + "/size").status_code, 404)
 
 
 class MirrorsAPITestCreateUpdate(APITest):
