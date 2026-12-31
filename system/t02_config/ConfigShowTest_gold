@@ -36,7 +36,7 @@
     "downloadRetries": 5,
     "uploadRetries": 0,
     "downloadSourcePackages": false,
-    "jfrogRemoteAuthHosts": null,
+    "mirrorCredentialsFile": "",
     "gpgProvider": "gpg",
     "gpgDisableSign": false,
     "gpgDisableVerify": false,

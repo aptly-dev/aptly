@@ -161,6 +161,23 @@ The legacy json configuration is still supported (and also supports comments):
       // Download source packages per default
       "downloadSourcePackages": false,
 
+      // File with credentials for mirrors that need authentication (empty: none)
+      // A credential is used for a URL if scheme, host, port and the start of the
+      // path match the prefix, the longest matching prefix wins. The fields set
+      // select the authentication: username and password (basic auth), token (bearer
+      // token, e.g. a JFrog access token) or headers. Changes to the file and to the
+      // *_file files apply without a restart (YAML format):
+      //   credentials:
+      //     - prefix: https://mirror.example.com/debian
+      //       username: user
+      //       password_file: /etc/aptly/mirror.pass   # or password: ...
+      //     - prefix: https://other.example.com
+      //       token_file: /etc/aptly/other.token      # or token: ...
+      //     - prefix: https://third.example.com
+      //       headers:                                # or headers_file: ...
+      //         X-Api-Key: secret
+      "mirrorCredentialsFile": "",
+
 
     // Signing
     ///////////
@@ -276,6 +293,8 @@ The legacy json configuration is still supported (and also supports comments):
         //    // are used.
         //    "awsAccessKeyID": "",
         //    "awsSecretAccessKey": "",
+        //    // or read them from files (e.g. a Kubernetes Secret), the content is trimmed:
+        //    // "awsAccessKeyIDFile", "awsSecretAccessKeyFile", "awsSessionTokenFile"
 
         //    // Storage Class (optional)
         //    // Amazon S3 storage class, defaults to `STANDARD`. Other values
@@ -396,6 +415,8 @@ The legacy json configuration is still supported (and also supports comments):
       //
       //   `aptly publish snapshot wheezy-main jfrog:test:`
       //
+      // Instead of "password", "apiKey" and "accessToken" the secrets can be read
+      // from files: "passwordFile", "apiKeyFile", "accessTokenFile"
       "JFrogPublishEndpoints": {
         "test": {
           "url": "https://artifactory.example.com/artifactory/",
@@ -433,6 +454,7 @@ The legacy json configuration is still supported (and also supports comments):
         //    // OpenStack credentials to access Keystone. If not supplied, environment variables `OS_USERNAME` and `OS_PASSWORD` are used
         //    "osname": "",
         //    "password": "",
+        //    // or read the password from a file: "passwordFile"
 
         //    // Tenant (optional)
         //    // OpenStack tenant name and id (in order to use v2 authentication)
@@ -466,6 +488,7 @@ The legacy json configuration is still supported (and also supports comments):
         //    // Azure storage account access key to access blob storage
         //    "accountName": "",
         //    "accountKey": "",
+        //    // or read the key from a file: "accountKeyFile"
 
         //    // Endpoint URL
         //    // See: Azure documentation https://docs.microsoft.com/en-us/azure/storage/common/storage-configure-connection-string
@@ -499,6 +522,7 @@ The legacy json configuration is still supported (and also supports comments):
         // // Azure storage account access key to access blob storage
         // "accountName": "",
         // "accountKey": "",
+        // // or read the key from a file: "accountKeyFile"
 
         // // Endpoint URL
         // // See: Azure documentation https://docs.microsoft.com/en-us/azure/storage/common/storage-configure-connection-string
@@ -522,6 +546,7 @@ The legacy json configuration is still supported (and also supports comments):
         // "awsAccessKeyID": "",
         // "awsSecretAccessKey": "",
         // "awsSessionToken": "",
+        // // or read them from files: "awsAccessKeyIDFile", "awsSecretAccessKeyFile", "awsSessionTokenFile"
 
         // // Endpoint URL (optional)
         // // for S3-compatible object stores (MinIO, etc.), defaults to AWS S3

@@ -44,7 +44,7 @@ func (s *GrabDownloaderSuiteBase) SetUpTest(c *C) {
 	s.progress = console.NewProgress(false)
 	s.progress.Start()
 
-	s.d = NewGrabDownloader(0, 1, s.progress)
+	s.d = NewGrabDownloader(0, 1, s.progress, nil)
 	s.ctx = context.Background()
 }
 

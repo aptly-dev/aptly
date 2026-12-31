@@ -18,6 +18,8 @@ env:
   DEBIAN_FRONTEND: noninteractive
   # built and pushed by the workflow "CI Image" (ci-image.yml)
   CI_IMAGE: ghcr.io/aptly-dev/aptly/aptly-dev:trixie
+  # base for the patch coverage: the PR base, master for branches, the previous commit on master
+  COVERAGE_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/master' && github.event.before) || 'origin/master' }}
 
 jobs:
   lint:
@@ -122,7 +124,7 @@ jobs:
             echo ""
             echo "* Packages ok: $(grep -c '^ok ' unit-test.txt || true), failed: $(grep -c '^FAIL[[:space:]]github.com/' unit-test.txt || true)"
             if [ -f out/coverage/unit.out ]; then
-              echo "* Coverage (all packages): $(awk 'NR > 1 { all += $2; if ($3 > 0) hit += $2 } END { if (all) printf "%.1f%%", 100 * hit / all }' out/coverage/unit.out)"
+              .github/workflows/scripts/coverage.sh "$COVERAGE_BASE" out/coverage/unit.out
             fi
             if grep -q '^\(FAIL:\|--- FAIL\)' unit-test.txt; then
               echo ""
@@ -226,6 +228,9 @@ jobs:
             echo "### System Tests"
             echo ""
             echo "* $(grep '^TESTS:' system-test.txt | tail -1 | tr -s ' ' || echo 'no result, run aborted')"
+            if ls out/coverage/*.out > /dev/null 2>&1; then
+              .github/workflows/scripts/coverage.sh "$COVERAGE_BASE" out/coverage/*.out
+            fi
             if grep -q '^FAILURES' system-test.txt; then
               echo ""
               echo '```'
@@ -252,6 +257,9 @@ jobs:
     steps:
       - name: "Checkout Repository"
         uses: actions/checkout@v7
+        with:
+          # the whole history for the patch coverage
+          fetch-depth: 0
 
       - name: "Download Unit Test Coverage"
         uses: actions/download-artifact@v8
@@ -268,13 +276,10 @@ jobs:
           # go install github.com/wadey/gocovmerge@v0.0.0-20160331181800-b5bfa59ec0ad
           # ~/go/bin/gocovmerge coverage/*.out > coverage.txt
           awk 'FNR==1 && NR!=1 {next} {print}' coverage/*.out > coverage.txt
-          # a block counts once, covered when any run covered it
-          total=$(awk 'NR > 1 { n[$1] = $2; if ($3 > 0) c[$1] = 1 }
-                       END { for (b in n) { all += n[b]; if (b in c) hit += n[b] }; if (all) printf "%.1f%%", 100 * hit / all }' coverage.txt)
           {
-            echo "### Coverage"
+            echo "### Coverage (unit and system tests)"
             echo ""
-            echo "* Unit and system tests combined: $total"
+            .github/workflows/scripts/coverage.sh "$COVERAGE_BASE" coverage.txt
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: "Upload Code Coverage"

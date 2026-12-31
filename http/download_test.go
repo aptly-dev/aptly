@@ -46,7 +46,7 @@ func (s *DownloaderSuiteBase) SetUpTest(c *C) {
 	s.progress = console.NewProgress(false)
 	s.progress.Start()
 
-	s.d = NewDownloader(0, 1, s.progress)
+	s.d = NewDownloader(0, 1, s.progress, nil)
 	s.ctx = context.Background()
 }
 
@@ -76,30 +76,6 @@ func (s *DownloaderSuite) TearDownTest(c *C) {
 
 func (s *DownloaderSuite) TestDownloadOK(c *C) {
 	c.Assert(s.d.Download(s.ctx, s.url+"/test", s.tempfile.Name()), IsNil)
-}
-
-func (s *DownloaderSuite) TestDownloadWithJfrogBearerToken(c *C) {
-	authorization := make(chan string, 1)
-	s.mux.HandleFunc("/bearer", func(w http.ResponseWriter, r *http.Request) {
-		authorization <- r.Header.Get("Authorization")
-		_, _ = fmt.Fprint(w, "authenticated")
-	})
-
-	s.d = NewDownloaderWithJfrogAuth(0, 1, s.progress, []string{"localhost"}, "", "", "token")
-	c.Assert(s.d.Download(s.ctx, s.url+"/bearer", s.tempfile.Name()), IsNil)
-	c.Assert(<-authorization, Equals, "Bearer token")
-}
-
-func (s *DownloaderSuite) TestDownloadWithJfrogBasicAuthentication(c *C) {
-	authorization := make(chan string, 1)
-	s.mux.HandleFunc("/basic", func(w http.ResponseWriter, r *http.Request) {
-		authorization <- r.Header.Get("Authorization")
-		_, _ = fmt.Fprint(w, "authenticated")
-	})
-
-	s.d = NewDownloaderWithJfrogAuth(0, 1, s.progress, []string{"localhost"}, "user", "password", "")
-	c.Assert(s.d.Download(s.ctx, s.url+"/basic", s.tempfile.Name()), IsNil)
-	c.Assert(<-authorization, Equals, "Basic dXNlcjpwYXNzd29yZA==")
 }
 
 func (s *DownloaderSuite) TestDownloadWithChecksum(c *C) {

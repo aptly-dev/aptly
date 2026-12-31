@@ -211,7 +211,7 @@ func (s *ConfigSuite) TestSaveConfig(c *C) {
   "downloadRetries": 2,
   "uploadRetries": 5,
   "downloadSourcePackages": false,
-  "jfrogRemoteAuthHosts": null,
+  "mirrorCredentialsFile": "",
   "gpgProvider": "gpg",
   "gpgDisableSign": false,
   "gpgDisableVerify": false,
@@ -450,7 +450,7 @@ func (s *ConfigSuite) TestSaveYAML2Config(c *C) {
 		"download_retries: 0\n"+
 		"upload_retries: 0\n"+
 		"download_sourcepackages: false\n"+
-		"jfrog_remote_auth_hosts: []\n"+
+		"mirror_credentials_file: \"\"\n"+
 		"gpg_provider: \"\"\n"+
 		"gpg_disable_sign: false\n"+
 		"gpg_disable_verify: false\n"+
@@ -539,7 +539,7 @@ download_limit: 100
 download_retries: 2
 upload_retries: 5
 download_sourcepackages: true
-jfrog_remote_auth_hosts: []
+mirror_credentials_file: ""
 gpg_provider: gpg
 gpg_disable_sign: true
 gpg_disable_verify: true
@@ -674,6 +674,39 @@ func (s *ConfigSuite) TestPackagePoolStorageS3YAML(c *C) {
 	c.Assert(err, IsNil)
 	c.Assert(pool2.S3, NotNil)
 	c.Check(*pool2.S3, DeepEquals, *pool.S3)
+}
+
+func (s *ConfigSuite) TestWithSecrets(c *C) {
+	dir := c.MkDir()
+	secretFile := filepath.Join(dir, "secret")
+	c.Assert(os.WriteFile(secretFile, []byte("s3cret\n"), 0600), IsNil)
+
+	var config ConfigStructure
+	configFile := filepath.Join(dir, "aptly.conf")
+	c.Assert(os.WriteFile(configFile, []byte(`
+s3_publish_endpoints:
+  test:
+    bucket: repo
+    access_key_id: key
+    secret_access_key_file: `+secretFile+`
+`), 0600), IsNil)
+	c.Assert(LoadConfig(configFile, &config), IsNil)
+
+	params, err := config.S3PublishRoots["test"].WithSecrets()
+	c.Assert(err, IsNil)
+	c.Check(params.AccessKeyID, Equals, "key")
+	c.Check(params.SecretAccessKey, Equals, "s3cret")
+	c.Check(config.S3PublishRoots["test"].SecretAccessKey, Equals, "")
+
+	jfrogParams, err := JFrogPublishRoot{AccessTokenFile: secretFile}.WithSecrets()
+	c.Assert(err, IsNil)
+	c.Check(jfrogParams.AccessToken, Equals, "s3cret")
+
+	_, err = AzureEndpoint{AccountKey: "key", AccountKeyFile: secretFile}.WithSecrets()
+	c.Check(err, ErrorMatches, "account_key and account_key_file are both set, use only one")
+
+	_, err = SwiftPublishRoot{PasswordFile: filepath.Join(dir, "missing")}.WithSecrets()
+	c.Check(err, ErrorMatches, "unable to read password_file: .*")
 }
 
 func (s *ConfigSuite) TestPackagePoolStorageMarshalNil(c *C) {
