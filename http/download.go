@@ -246,7 +246,7 @@ func (downloader *downloaderImpl) downloadTask(ctx context.Context, url string, 
 
 	// errors from download() already contain the url
 	if err != nil {
-		if downloader.progress != nil {
+		if downloader.progress != nil && err != aptly.ErrNotModified {
 			downloader.progress.Printf("Download Error: %s\n", err)
 		}
 		return err
