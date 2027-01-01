@@ -403,3 +403,218 @@ func (s *PackagePoolSuite) TestGenerateRandomPath(c *C) {
 
 	c.Check(path, Matches, ".+/[0-9a-f][0-9a-f]/[0-9a-f][0-9a-f]/[0-9a-f-]+a\\.deb")
 }
+
+func skipIfNoSymlink(c *C) {
+	if runtime.GOOS == "windows" {
+		c.Skip("symlinks require privileges on Windows")
+	}
+}
+
+func (s *PackagePoolSuite) assertPoolRegularFile(c *C, poolPath string, content []byte) {
+	fullPoolPath := filepath.Join(s.pool.rootPath, poolPath)
+	info, err := os.Lstat(fullPoolPath)
+	c.Assert(err, IsNil)
+	c.Check(info.Mode()&os.ModeSymlink, Equals, os.FileMode(0))
+	c.Check(info.Mode().IsRegular(), Equals, true)
+
+	got, err := os.ReadFile(fullPoolPath)
+	c.Assert(err, IsNil)
+	c.Check(got, DeepEquals, content)
+
+	entries, err := os.ReadDir(filepath.Dir(fullPoolPath))
+	c.Assert(err, IsNil)
+	c.Assert(len(entries), Equals, 1)
+	c.Check(entries[0].Name(), Equals, filepath.Base(fullPoolPath))
+}
+
+func (s *PackagePoolSuite) TestImportRelativeSymlink(c *C) {
+	skipIfNoSymlink(c)
+
+	tmpDir := c.MkDir()
+	targetPath := filepath.Join(tmpDir, "pkg-1.0.tar.gz")
+	content := []byte("orig-tarball-content")
+	c.Assert(os.WriteFile(targetPath, content, 0644), IsNil)
+
+	linkDir := filepath.Join(tmpDir, "sub")
+	c.Assert(os.Mkdir(linkDir, 0755), IsNil)
+	linkPath := filepath.Join(linkDir, "pkg_1.0.orig.tar.gz")
+	c.Assert(os.Symlink("../pkg-1.0.tar.gz", linkPath), IsNil)
+
+	checksums := utils.ChecksumInfo{}
+	path, err := s.pool.Import(linkPath, filepath.Base(linkPath), &checksums, false, s.cs)
+	c.Assert(err, IsNil)
+	s.assertPoolRegularFile(c, path, content)
+}
+
+func (s *PackagePoolSuite) TestImportAbsoluteSymlink(c *C) {
+	skipIfNoSymlink(c)
+
+	tmpDir := c.MkDir()
+	targetPath := filepath.Join(tmpDir, "pkg-1.0.tar.gz")
+	content := []byte("absolute-symlink-target")
+	c.Assert(os.WriteFile(targetPath, content, 0644), IsNil)
+
+	linkPath := filepath.Join(tmpDir, "pkg_1.0.orig.tar.gz")
+	c.Assert(os.Symlink(targetPath, linkPath), IsNil)
+
+	checksums := utils.ChecksumInfo{}
+	path, err := s.pool.Import(linkPath, filepath.Base(linkPath), &checksums, false, s.cs)
+	c.Assert(err, IsNil)
+	s.assertPoolRegularFile(c, path, content)
+}
+
+func (s *PackagePoolSuite) TestImportRegularFileHardlink(c *C) {
+	tmpDir := c.MkDir()
+	srcPath := filepath.Join(tmpDir, filepath.Base(s.debFile))
+	c.Assert(utils.CopyFile(s.debFile, srcPath), IsNil)
+
+	checksums := utils.ChecksumInfo{}
+	path, err := s.pool.Import(srcPath, filepath.Base(srcPath), &checksums, false, s.cs)
+	c.Assert(err, IsNil)
+
+	info, err := s.pool.Stat(path)
+	c.Assert(err, IsNil)
+	c.Check(info.Size(), Equals, int64(2738))
+
+	poolInfo, err := os.Lstat(filepath.Join(s.pool.rootPath, path))
+	c.Assert(err, IsNil)
+	c.Check(poolInfo.Mode().IsRegular(), Equals, true)
+
+	srcFile, err := os.Open(srcPath)
+	c.Assert(err, IsNil)
+	srcInfo, err := srcFile.Stat()
+	c.Assert(srcFile.Close(), IsNil)
+	c.Assert(err, IsNil)
+
+	poolDirInfo, err := os.Stat(filepath.Dir(filepath.Join(s.pool.rootPath, path)))
+	c.Assert(err, IsNil)
+	if poolDirInfo.Sys().(*syscall.Stat_t).Dev == srcInfo.Sys().(*syscall.Stat_t).Dev {
+		c.Check(info.Sys().(*syscall.Stat_t).Nlink > 1, Equals, true)
+	}
+}
+
+func (s *PackagePoolSuite) TestImportReplacesDanglingPoolSymlink(c *C) {
+	skipIfNoSymlink(c)
+
+	tmpDir := c.MkDir()
+	srcPath := filepath.Join(tmpDir, "pkg-1.0.tar.gz")
+	content := []byte("repair-dangling-pool-symlink")
+	c.Assert(os.WriteFile(srcPath, content, 0644), IsNil)
+
+	checksums, err := utils.ChecksumsForFile(srcPath, nil)
+	c.Assert(err, IsNil)
+	poolPath, err := s.pool.buildPoolPath(filepath.Base(srcPath), &checksums)
+	c.Assert(err, IsNil)
+
+	fullPoolPath := filepath.Join(s.pool.rootPath, poolPath)
+	c.Assert(os.MkdirAll(filepath.Dir(fullPoolPath), 0755), IsNil)
+	c.Assert(os.Symlink("../missing-target.tar.gz", fullPoolPath), IsNil)
+
+	imported, err := s.pool.Import(srcPath, filepath.Base(srcPath), &utils.ChecksumInfo{}, false, s.cs)
+	c.Assert(err, IsNil)
+	c.Check(imported, Equals, poolPath)
+	s.assertPoolRegularFile(c, imported, content)
+}
+
+func (s *PackagePoolSuite) TestImportReplacesValidPoolSymlink(c *C) {
+	skipIfNoSymlink(c)
+
+	tmpDir := c.MkDir()
+	srcPath := filepath.Join(tmpDir, "pkg-1.0.tar.gz")
+	content := []byte("source-bytes-AAAA")
+	c.Assert(os.WriteFile(srcPath, content, 0644), IsNil)
+
+	poolTargetPath := filepath.Join(tmpDir, "pool-symlink-target.tar.gz")
+	poolTargetContent := []byte("target-bytes-BBBB")
+	c.Assert(os.WriteFile(poolTargetPath, poolTargetContent, 0644), IsNil)
+	c.Assert(len(poolTargetContent), Equals, len(content))
+
+	checksums, err := utils.ChecksumsForFile(srcPath, nil)
+	c.Assert(err, IsNil)
+	poolPath, err := s.pool.buildPoolPath(filepath.Base(srcPath), &checksums)
+	c.Assert(err, IsNil)
+
+	fullPoolPath := filepath.Join(s.pool.rootPath, poolPath)
+	c.Assert(os.MkdirAll(filepath.Dir(fullPoolPath), 0755), IsNil)
+	c.Assert(os.Symlink(poolTargetPath, fullPoolPath), IsNil)
+
+	imported, err := s.pool.Import(srcPath, filepath.Base(srcPath), &utils.ChecksumInfo{}, false, s.cs)
+	c.Assert(err, IsNil)
+	c.Check(imported, Equals, poolPath)
+	s.assertPoolRegularFile(c, imported, content)
+
+	gotTarget, err := os.ReadFile(poolTargetPath)
+	c.Assert(err, IsNil)
+	c.Check(gotTarget, DeepEquals, poolTargetContent)
+}
+
+func (s *PackagePoolSuite) TestImportLegacySymlinkNotReused(c *C) {
+	skipIfNoSymlink(c)
+
+	tmpDir := c.MkDir()
+	srcPath := filepath.Join(tmpDir, "pkg-1.0.tar.gz")
+	content := []byte("legacy-symlink-payload")
+	c.Assert(os.WriteFile(srcPath, content, 0644), IsNil)
+
+	checksums, err := utils.ChecksumsForFile(srcPath, nil)
+	c.Assert(err, IsNil)
+
+	legacyPath, err := s.pool.LegacyPath(filepath.Base(srcPath), &checksums)
+	c.Assert(err, IsNil)
+	legacyFullPath := filepath.Join(s.pool.rootPath, legacyPath)
+	c.Assert(os.MkdirAll(filepath.Dir(legacyFullPath), 0755), IsNil)
+
+	legacyTargetPath := filepath.Join(tmpDir, "legacy-target.tar.gz")
+	c.Assert(os.WriteFile(legacyTargetPath, content, 0644), IsNil)
+	c.Assert(os.Symlink(legacyTargetPath, legacyFullPath), IsNil)
+
+	imported, err := s.pool.Import(srcPath, filepath.Base(srcPath), &utils.ChecksumInfo{}, false, s.cs)
+	c.Assert(err, IsNil)
+	c.Check(imported, Not(Equals), legacyPath)
+
+	modernPath, err := s.pool.buildPoolPath(filepath.Base(srcPath), &checksums)
+	c.Assert(err, IsNil)
+	c.Check(imported, Equals, modernPath)
+	s.assertPoolRegularFile(c, imported, content)
+
+	legacyInfo, err := os.Lstat(legacyFullPath)
+	c.Assert(err, IsNil)
+	c.Check(legacyInfo.Mode()&os.ModeSymlink != 0, Equals, true)
+}
+
+func (s *PackagePoolSuite) TestImportDanglingSourceSymlink(c *C) {
+	skipIfNoSymlink(c)
+
+	tmpDir := c.MkDir()
+	linkPath := filepath.Join(tmpDir, "broken.orig.tar.gz")
+	c.Assert(os.Symlink("../missing.tar.gz", linkPath), IsNil)
+
+	_, err := s.pool.Import(linkPath, filepath.Base(linkPath), &utils.ChecksumInfo{}, false, s.cs)
+	c.Check(err, NotNil)
+}
+
+func (s *PackagePoolSuite) TestImportMoveSymlink(c *C) {
+	skipIfNoSymlink(c)
+
+	tmpDir := c.MkDir()
+	targetPath := filepath.Join(tmpDir, "pkg-1.0.tar.gz")
+	content := []byte("move-symlink-keeps-target")
+	c.Assert(os.WriteFile(targetPath, content, 0644), IsNil)
+
+	linkDir := filepath.Join(tmpDir, "sub")
+	c.Assert(os.Mkdir(linkDir, 0755), IsNil)
+	linkPath := filepath.Join(linkDir, "pkg_1.0.orig.tar.gz")
+	c.Assert(os.Symlink("../pkg-1.0.tar.gz", linkPath), IsNil)
+
+	checksums := utils.ChecksumInfo{}
+	path, err := s.pool.Import(linkPath, filepath.Base(linkPath), &checksums, true, s.cs)
+	c.Assert(err, IsNil)
+	s.assertPoolRegularFile(c, path, content)
+
+	_, err = os.Lstat(linkPath)
+	c.Check(os.IsNotExist(err), Equals, true)
+
+	gotTarget, err := os.ReadFile(targetPath)
+	c.Assert(err, IsNil)
+	c.Check(gotTarget, DeepEquals, content)
+}

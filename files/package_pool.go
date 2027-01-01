@@ -249,6 +249,12 @@ func (pool *PackagePool) Import(srcPath, basename string, checksums *utils.Check
 		return "", err
 	}
 
+	sourceLstat, err := os.Lstat(srcPath)
+	if err != nil {
+		return "", err
+	}
+	sourceIsSymlink := sourceLstat.Mode()&os.ModeSymlink != 0
+
 	if checksums.MD5 == "" || checksums.SHA256 == "" || checksums.Size != sourceInfo.Size() {
 		// need to update checksums, MD5 and SHA256 should be always defined
 		*checksums, err = utils.ChecksumsForFile(srcPath, nil)
@@ -265,28 +271,39 @@ func (pool *PackagePool) Import(srcPath, basename string, checksums *utils.Check
 
 	fullPoolPath := filepath.Join(pool.rootPath, poolPath)
 
-	targetInfo, err := os.Stat(fullPoolPath)
-	if err != nil {
-		if !os.IsNotExist(err) {
-			// unable to stat target location?
-			return "", err
+	poolTargetIsSymlink := false
+	if poolTargetLstat, lerr := os.Lstat(fullPoolPath); lerr != nil {
+		if !os.IsNotExist(lerr) {
+			return "", lerr
 		}
 	} else {
-		// target already exists and same size
-		if targetInfo.Size() == sourceInfo.Size() {
-			var targetChecksums *utils.ChecksumInfo
+		poolTargetIsSymlink = poolTargetLstat.Mode()&os.ModeSymlink != 0
+	}
 
-			targetChecksums, err = pool.ensureChecksums(poolPath, fullPoolPath, checksumStorage)
-			if err != nil {
-				return "", err
+	if !poolTargetIsSymlink {
+		targetInfo, statErr := os.Stat(fullPoolPath)
+		if statErr != nil {
+			if !os.IsNotExist(statErr) {
+				// unable to stat target location?
+				return "", statErr
+			}
+		} else {
+			// target already exists and same size
+			if targetInfo.Size() == sourceInfo.Size() {
+				var targetChecksums *utils.ChecksumInfo
+
+				targetChecksums, err = pool.ensureChecksums(poolPath, fullPoolPath, checksumStorage)
+				if err != nil {
+					return "", err
+				}
+
+				*checksums = *targetChecksums
+				return poolPath, nil
 			}
 
-			*checksums = *targetChecksums
-			return poolPath, nil
+			// trying to overwrite file?
+			return "", fmt.Errorf("unable to import into pool: file %s already exists", fullPoolPath)
 		}
-
-		// trying to overwrite file?
-		return "", fmt.Errorf("unable to import into pool: file %s already exists", fullPoolPath)
 	}
 
 	if pool.supportLegacyPaths {
@@ -302,27 +319,38 @@ func (pool *PackagePool) Import(srcPath, basename string, checksums *utils.Check
 		}
 		legacyFullPath = filepath.Join(pool.rootPath, legacyPath)
 
-		legacyTargetInfo, err = os.Stat(legacyFullPath)
-		if err != nil {
-			if !os.IsNotExist(err) {
-				return "", err
+		legacyIsSymlink := false
+		if legacyLstat, lerr := os.Lstat(legacyFullPath); lerr != nil {
+			if !os.IsNotExist(lerr) {
+				return "", lerr
 			}
 		} else {
-			// legacy file exists
-			if legacyTargetInfo.Size() == sourceInfo.Size() {
-				// file exists at legacy path and it's same size, consider it's already in the pool
-				var targetChecksums *utils.ChecksumInfo
+			legacyIsSymlink = legacyLstat.Mode()&os.ModeSymlink != 0
+		}
 
-				targetChecksums, err = pool.ensureChecksums(legacyPath, legacyFullPath, checksumStorage)
-				if err != nil {
+		if !legacyIsSymlink {
+			legacyTargetInfo, err = os.Stat(legacyFullPath)
+			if err != nil {
+				if !os.IsNotExist(err) {
 					return "", err
 				}
+			} else {
+				// legacy file exists
+				if legacyTargetInfo.Size() == sourceInfo.Size() {
+					// file exists at legacy path and it's same size, consider it's already in the pool
+					var targetChecksums *utils.ChecksumInfo
 
-				*checksums = *targetChecksums
-				return legacyPath, nil
+					targetChecksums, err = pool.ensureChecksums(legacyPath, legacyFullPath, checksumStorage)
+					if err != nil {
+						return "", err
+					}
+
+					*checksums = *targetChecksums
+					return legacyPath, nil
+				}
+
+				// size is different, import at new path
 			}
-
-			// size is different, import at new path
 		}
 	}
 
@@ -339,7 +367,19 @@ func (pool *PackagePool) Import(srcPath, basename string, checksums *utils.Check
 		return "", err
 	}
 
-	if poolDirInfo.Sys().(*syscall.Stat_t).Dev == sourceInfo.Sys().(*syscall.Stat_t).Dev {
+	if poolDestInfo, lerr := os.Lstat(fullPoolPath); lerr != nil {
+		if !os.IsNotExist(lerr) {
+			return "", lerr
+		}
+	} else if poolDestInfo.Mode()&os.ModeSymlink != 0 {
+		// os.Create would follow a leftover pool symlink and write through it
+		err = os.Remove(fullPoolPath)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	if !sourceIsSymlink && poolDirInfo.Sys().(*syscall.Stat_t).Dev == sourceInfo.Sys().(*syscall.Stat_t).Dev {
 		// same filesystem, try to use hardlink
 		err = os.Link(srcPath, fullPoolPath)
 	} else {
