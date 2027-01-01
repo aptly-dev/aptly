@@ -630,7 +630,14 @@ func apiMirrorsUpdate(c *gin.Context) {
 		}
 
 		downloader := context.NewDownloader(out)
-		err = remote.Fetch(downloader, verifier, b.IgnoreSignatures)
+		if b.MaxVersions > 0 {
+			lastDownloadDate := remote.LastDownloadDate
+			remote.LastDownloadDate = time.Time{}
+			err = remote.Fetch(downloader, verifier, b.IgnoreSignatures)
+			remote.LastDownloadDate = lastDownloadDate
+		} else {
+			err = remote.Fetch(downloader, verifier, b.IgnoreSignatures)
+		}
 		if errors.Is(err, deb.ErrMirrorNotModified) {
 			out.Printf("Mirror hasn't changed since %s, skipping update.\n",
 				remote.LastDownloadDate.Format(time.RFC1123))

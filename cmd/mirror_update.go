@@ -64,7 +64,14 @@ func aptlyMirrorUpdate(cmd *commander.Command, args []string) error {
 		return fmt.Errorf("unable to initialize GPG verifier: %s", err)
 	}
 
-	err = repo.Fetch(context.Downloader(), verifier, ignoreSignatures)
+	if maxVersions > 0 {
+		lastDownloadDate := repo.LastDownloadDate
+		repo.LastDownloadDate = time.Time{}
+		err = repo.Fetch(context.Downloader(), verifier, ignoreSignatures)
+		repo.LastDownloadDate = lastDownloadDate
+	} else {
+		err = repo.Fetch(context.Downloader(), verifier, ignoreSignatures)
+	}
 	if errors.Is(err, deb.ErrMirrorNotModified) {
 		context.Progress().Printf("Mirror hasn't changed since %s, skipping update.\n",
 			repo.LastDownloadDate.Format(time.RFC1123))
