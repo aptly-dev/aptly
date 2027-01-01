@@ -8,6 +8,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/aptly-dev/aptly/aptly"
 	"github.com/aptly-dev/aptly/console"
@@ -276,6 +277,28 @@ func (s *RemoteRepoSuite) TestFetchNullVerifier1(c *C) {
 	c.Assert(err, IsNil)
 	c.Assert(s.repo.Architectures, DeepEquals, []string{"amd64", "armel", "armhf", "i386", "powerpc"})
 	c.Assert(s.repo.Components, DeepEquals, []string{"main"})
+	c.Assert(downloader.Empty(), Equals, true)
+}
+
+func (s *RemoteRepoSuite) TestFetchNotModified(c *C) {
+	s.repo.LastDownloadDate = time.Date(2026, 8, 21, 12, 8, 56, 0, time.UTC)
+	downloader := http.NewFakeDownloader()
+	downloader.ExpectNotModified("http://mirror.yandex.ru/debian/dists/squeeze/InRelease")
+
+	err := s.repo.Fetch(downloader, &NullVerifier{}, false)
+	c.Assert(err, Equals, ErrMirrorNotModified)
+	c.Assert(downloader.Empty(), Equals, true)
+	c.Assert(s.repo.LastDownloadDate, Equals, time.Date(2026, 8, 21, 12, 8, 56, 0, time.UTC))
+}
+
+func (s *RemoteRepoSuite) TestFetchNotModifiedRelease(c *C) {
+	s.repo.LastDownloadDate = time.Date(2026, 8, 21, 12, 8, 56, 0, time.UTC)
+	downloader := http.NewFakeDownloader()
+	downloader.ExpectError("http://mirror.yandex.ru/debian/dists/squeeze/InRelease", &http.Error{Code: 404})
+	downloader.ExpectNotModified("http://mirror.yandex.ru/debian/dists/squeeze/Release")
+
+	err := s.repo.Fetch(downloader, &NullVerifier{}, false)
+	c.Assert(err, Equals, ErrMirrorNotModified)
 	c.Assert(downloader.Empty(), Equals, true)
 }
 

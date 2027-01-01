@@ -55,6 +55,10 @@ func NewGrabDownloader(downLimit int64, maxTries int, progress aptly.Progress, c
 	}
 }
 
+func (d *GrabDownloader) DownloadWithChecksumSince(ctx context.Context, url string, destination string, expected *utils.ChecksumInfo, ignoreMismatch bool, _ time.Time) error {
+	return d.DownloadWithChecksum(ctx, url, destination, expected, ignoreMismatch)
+}
+
 func (d *GrabDownloader) Download(ctx context.Context, url string, destination string) error {
 	return d.DownloadWithChecksum(ctx, url, destination, nil, false)
 }

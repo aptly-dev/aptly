@@ -1,10 +1,12 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/aptly-dev/aptly/aptly"
 	"github.com/aptly-dev/aptly/deb"
@@ -63,6 +65,11 @@ func aptlyMirrorUpdate(cmd *commander.Command, args []string) error {
 	}
 
 	err = repo.Fetch(context.Downloader(), verifier, ignoreSignatures)
+	if errors.Is(err, deb.ErrMirrorNotModified) {
+		context.Progress().Printf("Mirror hasn't changed since %s, skipping update.\n",
+			repo.LastDownloadDate.Format(time.RFC1123))
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("unable to update: %s", err)
 	}

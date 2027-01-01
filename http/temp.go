@@ -2,8 +2,10 @@ package http
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/aptly-dev/aptly/aptly"
 	"github.com/aptly-dev/aptly/utils"
@@ -16,10 +18,20 @@ func DownloadTemp(ctx context.Context, downloader aptly.Downloader, url string) 
 	return DownloadTempWithChecksum(ctx, downloader, url, nil, false)
 }
 
+// DownloadTempSince is DownloadTemp with If-Modified-Since. A 304 returns
+// ErrNotModified and no file.
+func DownloadTempSince(ctx context.Context, downloader aptly.Downloader, url string, modifiedSince time.Time) (*os.File, error) {
+	return downloadTemp(ctx, downloader, url, nil, false, modifiedSince)
+}
+
 // DownloadTempWithChecksum is a DownloadTemp with checksum verification
 //
 // Temporary file would be already removed, so no need to cleanup
 func DownloadTempWithChecksum(ctx context.Context, downloader aptly.Downloader, url string, expected *utils.ChecksumInfo, ignoreMismatch bool) (*os.File, error) {
+	return downloadTemp(ctx, downloader, url, expected, ignoreMismatch, time.Time{})
+}
+
+func downloadTemp(ctx context.Context, downloader aptly.Downloader, url string, expected *utils.ChecksumInfo, ignoreMismatch bool, modifiedSince time.Time) (*os.File, error) {
 	tempdir, err := os.MkdirTemp(os.TempDir(), "aptly")
 	if err != nil {
 		return nil, err
@@ -33,8 +45,11 @@ func DownloadTempWithChecksum(ctx context.Context, downloader aptly.Downloader, 
 		defer downloader.GetProgress().ShutdownBar()
 	}
 
-	err = downloader.DownloadWithChecksum(ctx, url, tempfile, expected, ignoreMismatch)
+	err = downloader.DownloadWithChecksumSince(ctx, url, tempfile, expected, ignoreMismatch, modifiedSince)
 	if err != nil {
+		if errors.Is(err, aptly.ErrNotModified) {
+			return nil, aptly.ErrNotModified
+		}
 		return nil, err
 	}
 

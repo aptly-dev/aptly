@@ -1,12 +1,14 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/aptly-dev/aptly/aptly"
 	"github.com/aptly-dev/aptly/deb"
@@ -629,6 +631,11 @@ func apiMirrorsUpdate(c *gin.Context) {
 
 		downloader := context.NewDownloader(out)
 		err = remote.Fetch(downloader, verifier, b.IgnoreSignatures)
+		if errors.Is(err, deb.ErrMirrorNotModified) {
+			out.Printf("Mirror hasn't changed since %s, skipping update.\n",
+				remote.LastDownloadDate.Format(time.RFC1123))
+			return &task.ProcessReturnValue{Code: http.StatusOK, Value: remote}, nil
+		}
 		if err != nil {
 			return &task.ProcessReturnValue{Code: http.StatusInternalServerError, Value: nil}, fmt.Errorf("unable to update: %s", err)
 		}
