@@ -590,6 +590,33 @@ func (s *RemoteRepoSuite) TestDownloadWithInstaller(c *C) {
 	c.Check(pkg.Name, Equals, "installer")
 }
 
+func (s *RemoteRepoSuite) TestDownloadUdebSkippedWhenNotInRelease(c *C) {
+	s.repo.Architectures = []string{"i386"}
+	s.repo.DownloadUdebs = true
+
+	var kept []string
+	for _, line := range strings.Split(exampleReleaseFile, "\n") {
+		if strings.Contains(line, "main/debian-installer/binary-i386/Packages") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	release := strings.Join(kept, "\n")
+	downloader := http.NewFakeDownloader().ExpectResponse("http://mirror.yandex.ru/debian/dists/squeeze/Release", release)
+
+	err := s.repo.Fetch(downloader, nil, true)
+	c.Assert(err, IsNil)
+	c.Assert(s.repo.releaseLists(s.repo.UdebPath("main", "i386")), Equals, false)
+
+	downloader.ExpectError("http://mirror.yandex.ru/debian/dists/squeeze/main/binary-i386/Packages.bz2", &http.Error{Code: 404})
+	downloader.ExpectError("http://mirror.yandex.ru/debian/dists/squeeze/main/binary-i386/Packages.gz", &http.Error{Code: 404})
+	downloader.ExpectResponse("http://mirror.yandex.ru/debian/dists/squeeze/main/binary-i386/Packages", examplePackagesFile)
+
+	err = s.repo.DownloadPackageIndexes(s.progress, downloader, nil, s.collectionFactory, true, false)
+	c.Assert(err, IsNil)
+	c.Assert(downloader.Empty(), Equals, true)
+}
+
 func (s *RemoteRepoSuite) TestFilterLatest(c *C) {
 	s.repo.Architectures = []string{"i386"}
 

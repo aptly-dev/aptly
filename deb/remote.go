@@ -266,6 +266,19 @@ func (repo *RemoteRepo) UdebPath(component string, architecture string) string {
 	return fmt.Sprintf("%s/debian-installer/binary-%s/Packages", component, architecture)
 }
 
+// releaseLists reports whether the Release file lists path in any supported compression.
+func (repo *RemoteRepo) releaseLists(path string) bool {
+	if _, ok := repo.ReleaseFiles[path]; ok {
+		return true
+	}
+	for _, ext := range []string{".gz", ".bz2", ".xz"} {
+		if _, ok := repo.ReleaseFiles[path+ext]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 // InstallerPath returns path of Packages files for given component and
 // architecture
 func (repo *RemoteRepo) InstallerPath(component string, architecture string) string {
@@ -563,7 +576,16 @@ func (repo *RemoteRepo) DownloadPackageIndexes(progress aptly.Progress, d aptly.
 			for _, architecture := range repo.Architectures {
 				packagesPaths = append(packagesPaths, []string{repo.BinaryPath(component, architecture), PackageTypeBinary, component, architecture})
 				if repo.DownloadUdebs {
-					packagesPaths = append(packagesPaths, []string{repo.UdebPath(component, architecture), PackageTypeUdeb, component, architecture})
+					udebPath := repo.UdebPath(component, architecture)
+					// Skip debian-installer indexes not advertised in the Release file
+					// instead of failing with no candidates found (issue #1673).
+					if len(repo.ReleaseFiles) > 0 && !repo.releaseLists(udebPath) {
+						if progress != nil {
+							progress.Printf("Skipping %s: not listed in the Release file\n", udebPath)
+						}
+					} else {
+						packagesPaths = append(packagesPaths, []string{udebPath, PackageTypeUdeb, component, architecture})
+					}
 				}
 				if repo.DownloadInstaller {
 					packagesPaths = append(packagesPaths, []string{repo.InstallerPath(component, architecture), PackageTypeInstaller, component, architecture})
