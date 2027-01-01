@@ -119,7 +119,7 @@ func (f *FakeDownloader) DownloadWithChecksum(ctx context.Context, url string, f
 
 func (f *FakeDownloader) writeExpected(url, filename string, expectation *expectedRequest, expected *utils.ChecksumInfo, ignoreMismatch bool) error {
 
-	err = os.MkdirAll(filepath.Dir(filename), 0755)
+	err := os.MkdirAll(filepath.Dir(filename), 0755)
 	if err != nil {
 		return err
 	}
