@@ -634,6 +634,16 @@ func apiMirrorsUpdate(c *gin.Context) {
 		if errors.Is(err, deb.ErrMirrorNotModified) {
 			out.Printf("Mirror hasn't changed since %s, skipping update.\n",
 				remote.LastDownloadDate.Format(time.RFC1123))
+			if b.DryRun {
+				taskDetail := struct {
+					TotalDownloadSize         int64
+					RemainingDownloadSize     int64
+					TotalNumberOfPackages     int
+					RemainingNumberOfPackages int
+				}{}
+				detail.Store(taskDetail)
+				return &task.ProcessReturnValue{Code: http.StatusOK, Value: taskDetail}, nil
+			}
 			return &task.ProcessReturnValue{Code: http.StatusOK, Value: remote}, nil
 		}
 		if err != nil {
