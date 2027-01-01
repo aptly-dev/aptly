@@ -4,12 +4,17 @@ package aptly
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
+	"time"
 
 	"github.com/aptly-dev/aptly/database"
 	"github.com/aptly-dev/aptly/utils"
 )
+
+// ErrNotModified is returned when a conditional download gets HTTP 304.
+var ErrNotModified = errors.New("not modified")
 
 // ReadSeekerCloser = ReadSeeker + Closer
 type ReadSeekerCloser interface {
@@ -167,6 +172,10 @@ type Downloader interface {
 	Download(ctx context.Context, url string, destination string) error
 	// DownloadWithChecksum starts new download task with checksum verification
 	DownloadWithChecksum(ctx context.Context, url string, destination string, expected *utils.ChecksumInfo, ignoreMismatch bool) error
+	// DownloadWithChecksumSince is DownloadWithChecksum with an optional
+	// If-Modified-Since time. A zero time sends no header. A 304 response
+	// returns ErrNotModified and writes nothing.
+	DownloadWithChecksumSince(ctx context.Context, url string, destination string, expected *utils.ChecksumInfo, ignoreMismatch bool, modifiedSince time.Time) error
 	// GetProgress returns Progress object
 	GetProgress() Progress
 	// GetLength returns size by heading object with url

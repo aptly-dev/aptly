@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/user"
+	"time"
 
 	"github.com/aptly-dev/aptly/aptly"
 	"github.com/aptly-dev/aptly/console"
@@ -76,6 +77,27 @@ func (s *DownloaderSuite) TearDownTest(c *C) {
 
 func (s *DownloaderSuite) TestDownloadOK(c *C) {
 	c.Assert(s.d.Download(s.ctx, s.url+"/test", s.tempfile.Name()), IsNil)
+}
+
+func (s *DownloaderSuite) TestDownloadNotModified(c *C) {
+	since := time.Date(2026, 8, 21, 12, 8, 56, 0, time.UTC)
+	var got string
+	s.mux.HandleFunc("/release", func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("If-Modified-Since")
+		if got == since.UTC().Format(http.TimeFormat) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		_, _ = fmt.Fprint(w, "Release")
+	})
+
+	err := s.d.DownloadWithChecksumSince(s.ctx, s.url+"/release", s.tempfile.Name(), nil, false, since)
+	c.Assert(err, Equals, aptly.ErrNotModified)
+	c.Assert(got, Equals, since.UTC().Format(http.TimeFormat))
+
+	info, statErr := os.Stat(s.tempfile.Name())
+	c.Assert(statErr, IsNil)
+	c.Assert(info.Size(), Equals, int64(0))
 }
 
 func (s *DownloaderSuite) TestDownloadWithChecksum(c *C) {

@@ -128,6 +128,13 @@ func (downloader *downloaderImpl) Download(ctx context.Context, url string, dest
 	return downloader.DownloadWithChecksum(ctx, url, destination, nil, false)
 }
 
+// DownloadWithChecksumSince downloads url, sending If-Modified-Since when
+// modifiedSince is set. A 304 leaves destination untouched.
+func (downloader *downloaderImpl) DownloadWithChecksumSince(ctx context.Context, url string, destination string,
+	expected *utils.ChecksumInfo, ignoreMismatch bool, modifiedSince time.Time) error {
+	return downloader.downloadTask(ctx, url, destination, expected, ignoreMismatch, modifiedSince)
+}
+
 func retryableError(err error) bool {
 	// unwrap errors.Wrap
 	err = errors.Cause(err)
@@ -139,6 +146,8 @@ func retryableError(err error) bool {
 
 	switch err {
 	case context.Canceled:
+		return false
+	case aptly.ErrNotModified:
 		return false
 	case io.EOF:
 		return true
@@ -191,6 +200,12 @@ func (downloader *downloaderImpl) newRequest(ctx context.Context, method, url st
 func (downloader *downloaderImpl) DownloadWithChecksum(ctx context.Context, url string, destination string,
 	expected *utils.ChecksumInfo, ignoreMismatch bool) error {
 
+	return downloader.downloadTask(ctx, url, destination, expected, ignoreMismatch, time.Time{})
+}
+
+func (downloader *downloaderImpl) downloadTask(ctx context.Context, url string, destination string,
+	expected *utils.ChecksumInfo, ignoreMismatch bool, modifiedSince time.Time) error {
+
 	if downloader.progress != nil {
 		downloader.progress.Printf("Downloading: %s\n", redactURL(url))
 		defer downloader.progress.Flush()
@@ -198,6 +213,9 @@ func (downloader *downloaderImpl) DownloadWithChecksum(ctx context.Context, url 
 	req, err := downloader.newRequest(ctx, "GET", url)
 	if err != nil {
 		return err
+	}
+	if !modifiedSince.IsZero() {
+		req.Header.Set("If-Modified-Since", modifiedSince.UTC().Format(http.TimeFormat))
 	}
 
 	var temppath string
@@ -228,7 +246,7 @@ func (downloader *downloaderImpl) DownloadWithChecksum(ctx context.Context, url 
 
 	// errors from download() already contain the url
 	if err != nil {
-		if downloader.progress != nil {
+		if downloader.progress != nil && err != aptly.ErrNotModified {
 			downloader.progress.Printf("Download Error: %s\n", err)
 		}
 		return err
@@ -252,6 +270,10 @@ func (downloader *downloaderImpl) download(req *http.Request, url, destination s
 		defer func() {
 			_ = resp.Body.Close()
 		}()
+	}
+
+	if resp.StatusCode == http.StatusNotModified {
+		return "", aptly.ErrNotModified
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {

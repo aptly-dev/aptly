@@ -16,6 +16,15 @@ def filterOutRedirects(_, s):
     return re.sub(r'Following redirect to .+?\n', '', s)
 
 
+def filterOutRedirectsAndNotModifiedDate(_, s):
+    s = filterOutRedirects(_, s)
+    return re.sub(
+        r"Mirror hasn't changed since .+?, skipping update\.",
+        "Mirror hasn't changed since <DATE>, skipping update.",
+        s,
+    )
+
+
 class UpdateMirror1Test(BaseTest):
     """
     update mirrors: regular update
@@ -219,7 +228,7 @@ class UpdateMirror14Test(BaseTest):
         "aptly mirror update --ignore-signatures --skip-existing-packages varnish"
     ]
     runCmd = "aptly mirror update --ignore-signatures --skip-existing-packages varnish"
-    outputMatchPrepare = filterOutRedirects
+    outputMatchPrepare = filterOutRedirectsAndNotModifiedDate
 
 
 class UpdateMirror15Test(BaseTest):
@@ -597,6 +606,7 @@ class UpdateMirror33Test(BaseTest):
         "downloadRetries": 0,
     }
     runCmd = "aptly mirror update --ignore-signatures sha512-only"
+    outputMatchPrepare = filterOutRedirectsAndNotModifiedDate
 
 
 class UpdateMirror34Test(BaseTest):

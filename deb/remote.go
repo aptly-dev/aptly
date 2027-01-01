@@ -375,6 +375,9 @@ func (repo *RemoteRepo) PackageURL(filename string) *url.URL {
 	return repo.archiveRootURL.ResolveReference(path)
 }
 
+// ErrMirrorNotModified means the release file has not changed since the last download.
+var ErrMirrorNotModified = errors.New("mirror not modified")
+
 // Fetch updates information about repository
 func (repo *RemoteRepo) Fetch(d aptly.Downloader, verifier pgp.Verifier, ignoreSignatures bool) error {
 	var (
@@ -382,12 +385,28 @@ func (repo *RemoteRepo) Fetch(d aptly.Downloader, verifier pgp.Verifier, ignoreS
 		err                            error
 	)
 
+	// A mirror that was downloaded before asks whether the release file changed.
+	// A first download or a zero date always fetches it.
+	since := time.Time{}
+	if !repo.LastDownloadDate.IsZero() {
+		since = repo.LastDownloadDate
+	}
+	downloadRelease := func(name string) (*os.File, error) {
+		return http.DownloadTempSince(gocontext.TODO(), d, repo.ReleaseURL(name).String(), since)
+	}
+
 	if ignoreSignatures {
 		// 0. Just download release file to temporary URL
-		release, err = http.DownloadTemp(gocontext.TODO(), d, repo.ReleaseURL("Release").String())
+		release, err = downloadRelease("Release")
+		if errors.Is(err, aptly.ErrNotModified) {
+			return ErrMirrorNotModified
+		}
 		if err != nil {
 			// 0.1 try downloading InRelease, ignore and strip signature
-			inrelease, err = http.DownloadTemp(gocontext.TODO(), d, repo.ReleaseURL("InRelease").String())
+			inrelease, err = downloadRelease("InRelease")
+			if errors.Is(err, aptly.ErrNotModified) {
+				return ErrMirrorNotModified
+			}
 			if err != nil {
 				return err
 			}
@@ -402,7 +421,10 @@ func (repo *RemoteRepo) Fetch(d aptly.Downloader, verifier pgp.Verifier, ignoreS
 		}
 	} else {
 		// 1. try InRelease file
-		inrelease, err = http.DownloadTemp(gocontext.TODO(), d, repo.ReleaseURL("InRelease").String())
+		inrelease, err = downloadRelease("InRelease")
+		if errors.Is(err, aptly.ErrNotModified) {
+			return ErrMirrorNotModified
+		}
 		if err != nil {
 			goto splitsignature
 		}
@@ -424,7 +446,10 @@ func (repo *RemoteRepo) Fetch(d aptly.Downloader, verifier pgp.Verifier, ignoreS
 
 	splitsignature:
 		// 2. try Release + Release.gpg
-		release, err = http.DownloadTemp(gocontext.TODO(), d, repo.ReleaseURL("Release").String())
+		release, err = downloadRelease("Release")
+		if errors.Is(err, aptly.ErrNotModified) {
+			return ErrMirrorNotModified
+		}
 		if err != nil {
 			return err
 		}

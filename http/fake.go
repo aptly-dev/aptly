@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/aptly-dev/aptly/aptly"
 	"github.com/aptly-dev/aptly/utils"
@@ -15,6 +16,8 @@ type expectedRequest struct {
 	URL      string
 	Err      error
 	Response string
+	// NotModified is returned when the caller sent If-Modified-Since.
+	NotModified bool
 }
 
 // FakeDownloader is like Downloader, but it used in tests
@@ -55,6 +58,12 @@ func (f *FakeDownloader) ExpectError(url string, err error) *FakeDownloader {
 	return f
 }
 
+// ExpectNotModified installs expectation that a conditional request is unchanged.
+func (f *FakeDownloader) ExpectNotModified(url string) *FakeDownloader {
+	f.expected = append(f.expected, expectedRequest{URL: url, NotModified: true})
+	return f
+}
+
 // Empty verifies that are planned downloads have happened
 func (f *FakeDownloader) Empty() bool {
 	return len(f.expected) == 0
@@ -88,14 +97,29 @@ func (f *FakeDownloader) getExpectedRequest(url string) (*expectedRequest, error
 	return &expectation, nil
 }
 
-// DownloadWithChecksum performs fake download by matching against first expectation in the queue or any expectation, with cheksum verification
-func (f *FakeDownloader) DownloadWithChecksum(_ context.Context, url string, filename string, expected *utils.ChecksumInfo, ignoreMismatch bool) error {
+// DownloadWithChecksumSince performs fake download, returning not modified when that was expected and a time was sent.
+func (f *FakeDownloader) DownloadWithChecksumSince(_ context.Context, url string, filename string, expected *utils.ChecksumInfo, ignoreMismatch bool, modifiedSince time.Time) error {
 	expectation, err := f.getExpectedRequest(url)
 	if err != nil {
 		return err
 	}
+	if expectation.NotModified {
+		if modifiedSince.IsZero() {
+			return fmt.Errorf("unexpected conditional request for %s", url)
+		}
+		return aptly.ErrNotModified
+	}
+	return f.writeExpected(url, filename, expectation, expected, ignoreMismatch)
+}
 
-	err = os.MkdirAll(filepath.Dir(filename), 0755)
+// DownloadWithChecksum performs fake download by matching against first expectation in the queue or any expectation, with cheksum verification
+func (f *FakeDownloader) DownloadWithChecksum(ctx context.Context, url string, filename string, expected *utils.ChecksumInfo, ignoreMismatch bool) error {
+	return f.DownloadWithChecksumSince(ctx, url, filename, expected, ignoreMismatch, time.Time{})
+}
+
+func (f *FakeDownloader) writeExpected(url, filename string, expectation *expectedRequest, expected *utils.ChecksumInfo, ignoreMismatch bool) error {
+
+	err := os.MkdirAll(filepath.Dir(filename), 0755)
 	if err != nil {
 		return err
 	}
