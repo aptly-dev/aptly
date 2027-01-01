@@ -606,6 +606,7 @@ class UpdateMirror33Test(BaseTest):
         "downloadRetries": 0,
     }
     runCmd = "aptly mirror update --ignore-signatures sha512-only"
+    outputMatchPrepare = filterOutRedirectsAndNotModifiedDate
 
 
 class UpdateMirror34Test(BaseTest):
