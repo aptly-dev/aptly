@@ -1,6 +1,7 @@
 package deb
 
 import (
+	"bytes"
 	"fmt"
 	"regexp"
 	"sort"
@@ -147,7 +148,12 @@ func (l *PackageList) Add(p *Package) error {
 
 	if l.indexed {
 		for _, provides := range p.ProvidedPackages() {
-			l.providesIndex[provides] = append(l.providesIndex[provides], p)
+			providers := l.providesIndex[provides]
+			i := sort.Search(len(providers), func(j int) bool { return l.lessProviders(p, providers[j]) })
+			providers = append(providers, nil)
+			copy(providers[i+1:], providers[i:])
+			providers[i] = p
+			l.providesIndex[provides] = providers
 		}
 
 		i := sort.Search(len(l.packagesIndex), func(j int) bool { return l.lessPackages(p, l.packagesIndex[j]) })
@@ -291,9 +297,11 @@ func (l *PackageList) Remove(p *Package) {
 		for _, provides := range p.ProvidedPackages() {
 			for i, pkg := range l.providesIndex[provides] {
 				if pkg.Equals(p) {
-					// remove l.ProvidesIndex[provides][i] w/o preserving order
-					l.providesIndex[provides][len(l.providesIndex[provides])-1], l.providesIndex[provides][i], l.providesIndex[provides] =
-						nil, l.providesIndex[provides][len(l.providesIndex[provides])-1], l.providesIndex[provides][:len(l.providesIndex[provides])-1]
+					// remove l.providesIndex[provides][i] preserving order
+					providers := l.providesIndex[provides]
+					copy(providers[i:], providers[i+1:])
+					providers[len(providers)-1] = nil
+					l.providesIndex[provides] = providers[:len(providers)-1]
 					break
 				}
 			}
@@ -495,6 +503,25 @@ func (l *PackageList) lessPackages(iPkg, jPkg *Package) bool {
 	return iPkg.Name < jPkg.Name
 }
 
+func (l *PackageList) lessProviders(a, b *Package) bool {
+	if l.lessPackages(a, b) {
+		return true
+	}
+	if l.lessPackages(b, a) {
+		return false
+	}
+	if a.IndexArchitecture() != b.IndexArchitecture() {
+		return a.IndexArchitecture() < b.IndexArchitecture()
+	}
+	return bytes.Compare([]byte(l.keyFunc(a)), []byte(l.keyFunc(b))) < 0
+}
+
+func (l *PackageList) sortProvides(providers []*Package) {
+	sort.Slice(providers, func(i, j int) bool {
+		return l.lessProviders(providers[i], providers[j])
+	})
+}
+
 // Less compares two packages by name (lexographical) and version (latest to oldest)
 func (l *PackageList) Less(i, j int) bool {
 	return l.lessPackages(l.packagesIndex[i], l.packagesIndex[j])
@@ -520,6 +547,10 @@ func (l *PackageList) PrepareIndex() {
 	}
 
 	sort.Sort(l)
+
+	for provides := range l.providesIndex {
+		l.sortProvides(l.providesIndex[provides])
+	}
 
 	l.indexed = true
 }
