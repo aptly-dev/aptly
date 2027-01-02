@@ -231,14 +231,21 @@ func compareVersionPart(part1, part2 string) int {
 			j2++
 		}
 
-		s1, s2 = part1[i1:j1], part2[i2:j2]
-		n1, _ := strconv.Atoi(s1)
-		n2, _ := strconv.Atoi(s2)
+		// compare the numbers as digit strings, so that numbers too big for
+		// an int are still compared by value
+		s1 = strings.TrimLeft(part1[i1:j1], "0")
+		s2 = strings.TrimLeft(part2[i2:j2], "0")
 
-		if n1 < n2 {
+		if len(s1) != len(s2) {
+			if len(s1) < len(s2) {
+				return -1
+			}
+			return 1
+		}
+		if s1 < s2 {
 			return -1
 		}
-		if n1 > n2 {
+		if s1 > s2 {
 			return 1
 		}
 

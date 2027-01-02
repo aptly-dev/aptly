@@ -145,6 +145,14 @@ func (s *VersionSuite) TestCompareVersionPart(c *C) {
 	c.Check(compareVersionPart("2~~a", "2~~"), Equals, 1)
 	c.Check(compareVersionPart("2~", "2~~a"), Equals, 1)
 	c.Check(compareVersionPart("2", "2~"), Equals, 1)
+
+	c.Check(compareVersionPart("1.007", "1.7"), Equals, 0)
+	c.Check(compareVersionPart("1.0", "1.000"), Equals, 0)
+	c.Check(compareVersionPart("1.99999999999999999999", "1.99999999999999999999"), Equals, 0)
+	c.Check(compareVersionPart("1.99999999999999999998", "1.99999999999999999999"), Equals, -1)
+	c.Check(compareVersionPart("1.99999999999999999999", "1.99999999999999999998"), Equals, 1)
+	c.Check(compareVersionPart("1.9223372036854775808", "1.9223372036854775807"), Equals, 1)
+	c.Check(compareVersionPart("1.99999999999999999999", "1.100000000000000000000"), Equals, -1)
 }
 
 func (s *VersionSuite) TestCompareVersions(c *C) {
@@ -191,6 +199,7 @@ func (s *VersionSuite) TestCompareVersions(c *C) {
 	check("1.0-1+b2", "1.0-1+b10", -1, nil)
 	check("1.0.1+dfsg-1", "1.0.1-1", 1, nil)
 	check("1.0-1+b1", "1.0-2", -1, nil)
+	check("0.0~git20230101120000000000-1", "0.0~git20230101120000000001-1", -1, nil)
 }
 
 func (s *VersionSuite) TestParseDependency(c *C) {
