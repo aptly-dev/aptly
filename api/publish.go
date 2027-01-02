@@ -36,7 +36,7 @@ type sourceParams struct {
 }
 
 func getSigner(options *signingParams) (pgp.Signer, error) {
-	if options.Skip {
+	if options.Skip || context.Config().GpgDisableSign {
 		return nil, nil
 	}
 
