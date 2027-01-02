@@ -720,3 +720,245 @@ func (s *PackageListSuite) TestArchitectureVariantFullNames(c *C) {
 	sort.Strings(names)
 	c.Check(names, DeepEquals, []string{"test-package_1.0_amd64", "test-package_1.0_amd64v3"})
 }
+
+func virtualProvider(name, version, arch, variant, provides string) *Package {
+	return &Package{
+		Name:                name,
+		Version:             version,
+		Architecture:        arch,
+		ArchitectureVariant: variant,
+		Provides:            []string{provides},
+		deps:                &PackageDependencies{},
+	}
+}
+
+func searchProviderNames(list *PackageList, virt string, allMatches bool) []string {
+	found := list.Search(Dependency{Architecture: "amd64", Pkg: virt}, allMatches, true)
+	names := make([]string, len(found))
+	for i, p := range found {
+		names[i] = p.Name
+	}
+	return names
+}
+
+func providesIndexNames(list *PackageList, virt string) []string {
+	providers := list.providesIndex[virt]
+	names := make([]string, len(providers))
+	for i, p := range providers {
+		names[i] = p.Name
+	}
+	return names
+}
+
+func filterPackageNames(c *C, source *PackageList, query string, depOptions int) []string {
+	result, err := source.Filter(FilterOptions{
+		Queries:           []PackageQuery{&DependencyQuery{Dep: Dependency{Pkg: query, Architecture: "amd64"}}},
+		WithDependencies:  true,
+		Source:            NewPackageList(),
+		DependencyOptions: depOptions,
+		Architectures:     []string{"amd64"},
+	})
+	c.Assert(err, IsNil)
+
+	names := make([]string, 0, result.Len())
+	_ = result.ForEach(func(p *Package) error {
+		names = append(names, p.Name)
+		return nil
+	})
+	sort.Strings(names)
+	return names
+}
+
+func (s *PackageListSuite) TestProvidesIndexDeterministicSearch(c *C) {
+	virt := "packagekit-system-interface"
+	orders := [][]string{
+		{"packagekit", "python3-aptdaemon.pkcompat"},
+		{"python3-aptdaemon.pkcompat", "packagekit"},
+	}
+
+	for _, order := range orders {
+		for i := 0; i < 32; i++ {
+			list := NewPackageList()
+			for _, name := range order {
+				c.Assert(list.Add(virtualProvider(name, "1.0", "amd64", "", virt)), IsNil)
+			}
+			list.PrepareIndex()
+
+			c.Check(searchProviderNames(list, virt, false), DeepEquals, []string{"packagekit"})
+			c.Check(searchProviderNames(list, virt, true), DeepEquals, []string{"packagekit", "python3-aptdaemon.pkcompat"})
+			c.Check(providesIndexNames(list, virt), DeepEquals, []string{"packagekit", "python3-aptdaemon.pkcompat"})
+		}
+	}
+}
+
+func (s *PackageListSuite) TestProvidesIndexNewestVersionFirst(c *C) {
+	virt := "virtual-mailer"
+	for i := 0; i < 16; i++ {
+		list := NewPackageList()
+		c.Assert(list.Add(virtualProvider("mail-provider", "1.0", "amd64", "", virt)), IsNil)
+		c.Assert(list.Add(virtualProvider("mail-provider", "2.0", "amd64", "", virt)), IsNil)
+		list.PrepareIndex()
+
+		found := list.Search(Dependency{Architecture: "amd64", Pkg: virt}, true, true)
+		c.Assert(found, HasLen, 2)
+		c.Check(found[0].Version, Equals, "2.0")
+		c.Check(found[1].Version, Equals, "1.0")
+		c.Check(list.Search(Dependency{Architecture: "amd64", Pkg: virt}, false, true)[0].Version, Equals, "2.0")
+	}
+}
+
+func (s *PackageListSuite) TestProvidesIndexAddKeepsCanonicalOrder(c *C) {
+	virt := "packagekit-system-interface"
+	list := NewPackageList()
+	c.Assert(list.Add(virtualProvider("python3-aptdaemon.pkcompat", "1.0", "amd64", "", virt)), IsNil)
+	list.PrepareIndex()
+
+	c.Assert(list.Add(virtualProvider("packagekit", "1.0", "amd64", "", virt)), IsNil)
+	c.Check(providesIndexNames(list, virt), DeepEquals, []string{"packagekit", "python3-aptdaemon.pkcompat"})
+	c.Check(searchProviderNames(list, virt, false), DeepEquals, []string{"packagekit"})
+	c.Check(searchProviderNames(list, virt, true), DeepEquals, []string{"packagekit", "python3-aptdaemon.pkcompat"})
+}
+
+func (s *PackageListSuite) TestProvidesIndexRemovePreservesOrder(c *C) {
+	virt := "virtual-provider"
+	makeList := func() (*PackageList, []*Package) {
+		pkgs := []*Package{
+			virtualProvider("a-provider", "1.0", "amd64", "", virt),
+			virtualProvider("b-provider", "1.0", "amd64", "", virt),
+			virtualProvider("c-provider", "1.0", "amd64", "", virt),
+			virtualProvider("d-provider", "1.0", "amd64", "", virt),
+		}
+		list := NewPackageList()
+		// Insert out of canonical order so PrepareIndex/Add must sort.
+		for _, p := range []*Package{pkgs[2], pkgs[0], pkgs[3], pkgs[1]} {
+			c.Assert(list.Add(p), IsNil)
+		}
+		list.PrepareIndex()
+		c.Assert(providesIndexNames(list, virt), DeepEquals, []string{"a-provider", "b-provider", "c-provider", "d-provider"})
+		return list, pkgs
+	}
+
+	list, pkgs := makeList()
+	list.Remove(pkgs[1])
+	c.Check(providesIndexNames(list, virt), DeepEquals, []string{"a-provider", "c-provider", "d-provider"})
+	c.Check(searchProviderNames(list, virt, true), DeepEquals, []string{"a-provider", "c-provider", "d-provider"})
+
+	list, pkgs = makeList()
+	list.Remove(pkgs[0])
+	c.Check(providesIndexNames(list, virt), DeepEquals, []string{"b-provider", "c-provider", "d-provider"})
+
+	list, pkgs = makeList()
+	list.Remove(pkgs[3])
+	c.Check(providesIndexNames(list, virt), DeepEquals, []string{"a-provider", "b-provider", "c-provider"})
+}
+
+func (s *PackageListSuite) TestProvidesIndexRealPackagePreferred(c *C) {
+	virt := "virtual-iface"
+	realPkg := &Package{Name: virt, Version: "1.0", Architecture: "amd64", deps: &PackageDependencies{}}
+	providerA := virtualProvider("aaa-provider", "2.0", "amd64", "", virt)
+	providerZ := virtualProvider("zzz-provider", "2.0", "amd64", "", virt)
+
+	list := NewPackageList()
+	c.Assert(list.Add(providerZ), IsNil)
+	c.Assert(list.Add(realPkg), IsNil)
+	c.Assert(list.Add(providerA), IsNil)
+	list.PrepareIndex()
+
+	c.Check(list.Search(Dependency{Architecture: "amd64", Pkg: virt}, false, true), DeepEquals, []*Package{realPkg})
+	c.Check(list.Search(Dependency{Architecture: "amd64", Pkg: virt}, true, true), DeepEquals, []*Package{realPkg, providerA, providerZ})
+
+	fallback := list.Search(Dependency{Architecture: "amd64", Pkg: virt, Relation: VersionEqual, Version: "2.0"}, false, true)
+	c.Check(fallback, DeepEquals, []*Package{providerA})
+	c.Check(list.Search(Dependency{Architecture: "amd64", Pkg: virt, Relation: VersionEqual, Version: "2.0"}, true, true), DeepEquals, []*Package{providerA, providerZ})
+}
+
+func (s *PackageListSuite) TestProvidesIndexArchitectureVariantOrder(c *C) {
+	virt := "virtual-variant"
+	base := virtualProvider("variant-provider", "1.0", "amd64", "", virt)
+	v3 := virtualProvider("variant-provider", "1.0", "amd64", "amd64v3", virt)
+
+	for i := 0; i < 16; i++ {
+		list := NewPackageList()
+		c.Assert(list.Add(v3), IsNil)
+		c.Assert(list.Add(base), IsNil)
+		list.PrepareIndex()
+
+		found := list.Search(Dependency{Architecture: "amd64", Pkg: virt}, true, true)
+		c.Assert(found, HasLen, 2)
+		c.Check(found[0].ArchitectureVariant, Equals, "")
+		c.Check(found[1].ArchitectureVariant, Equals, "amd64v3")
+	}
+
+	list := NewPackageList()
+	c.Assert(list.Add(v3), IsNil)
+	list.PrepareIndex()
+	c.Assert(list.Add(base), IsNil)
+
+	found := list.Search(Dependency{Architecture: "amd64", Pkg: virt}, true, true)
+	c.Assert(found, HasLen, 2)
+	c.Check(found[0].ArchitectureVariant, Equals, "")
+	c.Check(found[1].ArchitectureVariant, Equals, "amd64v3")
+}
+
+func (s *PackageListSuite) TestProvidesIndexDuplicateFilesHashOrder(c *C) {
+	virt := "virtual-dup"
+	high := virtualProvider("dup-provider", "1.0", "amd64", "", virt)
+	high.FilesHash = 0x20
+	high.V06Plus = true
+	low := virtualProvider("dup-provider", "1.0", "amd64", "", virt)
+	low.FilesHash = 0x10
+	low.V06Plus = true
+
+	for i := 0; i < 16; i++ {
+		list := NewPackageListWithDuplicates(true, 2)
+		c.Assert(list.Add(high), IsNil)
+		c.Assert(list.Add(low), IsNil)
+		list.PrepareIndex()
+
+		found := list.Search(Dependency{Architecture: "amd64", Pkg: virt}, true, true)
+		c.Assert(found, HasLen, 2)
+		c.Check(found[0].FilesHash, Equals, uint64(0x10))
+		c.Check(found[1].FilesHash, Equals, uint64(0x20))
+		c.Check(list.keyFunc(found[0]) < list.keyFunc(found[1]), Equals, true)
+	}
+
+	list := NewPackageListWithDuplicates(true, 2)
+	c.Assert(list.Add(high), IsNil)
+	list.PrepareIndex()
+	c.Assert(list.Add(low), IsNil)
+
+	found := list.Search(Dependency{Architecture: "amd64", Pkg: virt}, true, true)
+	c.Assert(found, HasLen, 2)
+	c.Check(found[0].FilesHash, Equals, uint64(0x10))
+	c.Check(found[1].FilesHash, Equals, uint64(0x20))
+}
+
+func (s *PackageListSuite) TestProvidesIndexFilterDeterministic(c *C) {
+	virt := "packagekit-system-interface"
+	consumer := &Package{
+		Name:         "system-config-printer-gnome",
+		Version:      "1.0",
+		Architecture: "amd64",
+		deps:         &PackageDependencies{Depends: []string{virt}},
+	}
+	packagekit := virtualProvider("packagekit", "1.0", "amd64", "", virt)
+	pkcompat := virtualProvider("python3-aptdaemon.pkcompat", "1.0", "amd64", "", virt)
+
+	for i := 0; i < 16; i++ {
+		list := NewPackageList()
+		c.Assert(list.Add(pkcompat), IsNil)
+		c.Assert(list.Add(consumer), IsNil)
+		c.Assert(list.Add(packagekit), IsNil)
+		list.PrepareIndex()
+
+		c.Check(filterPackageNames(c, list, consumer.Name, 0), DeepEquals, []string{"packagekit", "system-config-printer-gnome"})
+		c.Check(filterPackageNames(c, list, consumer.Name, DepFollowAllVariants), DeepEquals, []string{"packagekit", "python3-aptdaemon.pkcompat", "system-config-printer-gnome"})
+	}
+
+	single := NewPackageList()
+	c.Assert(single.Add(consumer), IsNil)
+	c.Assert(single.Add(pkcompat), IsNil)
+	single.PrepareIndex()
+	c.Check(searchProviderNames(single, virt, false), DeepEquals, []string{"python3-aptdaemon.pkcompat"})
+	c.Check(filterPackageNames(c, single, consumer.Name, 0), DeepEquals, []string{"python3-aptdaemon.pkcompat", "system-config-printer-gnome"})
+}
